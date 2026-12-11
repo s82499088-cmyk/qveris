@@ -1,1 +1,2670 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Qveris — Приватная 3D-проверка возраста</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Manrope:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #f5f9ff;
+        --surface: #ffffff;
+        --surface-soft: #eef5ff;
+        --border: #dce8f8;
+        --border-soft: #eaf2fd;
+        --text: #0b172a;
+        --text-muted: #52637a;
+        --text-subtle: #7c8da6;
+        --accent: #2563eb;
+        --accent-hover: #1d4ed8;
+        --sky: #0ea5e9;
+        --sky-soft: rgba(14, 165, 233, 0.12);
+        --emerald: #047857;
+        --emerald-soft: rgba(16, 185, 129, 0.12);
+        --emerald-border: rgba(16, 185, 129, 0.35);
+        --amber: #b45309;
+        --amber-soft: rgba(245, 158, 11, 0.12);
+        --amber-border: rgba(245, 158, 11, 0.35);
+        --rose: #be123c;
+        --rose-soft: rgba(244, 63, 94, 0.1);
+        --rose-border: rgba(244, 63, 94, 0.3);
+        --cam-bg: #071222;
+        --radius-card: 18px;
+        --radius-btn: 12px;
+        --shadow: 0 2px 12px rgba(11, 23, 42, 0.04);
+      }
 
+      html.tg-dark {
+        --bg: #071120;
+        --surface: #0d1b2f;
+        --surface-soft: #132540;
+        --border: #1e3658;
+        --border-soft: #172b47;
+        --text: #f0f6ff;
+        --text-muted: #9eb4d0;
+        --text-subtle: #6f89ab;
+        --accent: #38bdf8;
+        --accent-hover: #0ea5e9;
+        --sky: #38bdf8;
+        --sky-soft: rgba(56, 189, 248, 0.14);
+        --emerald: #34d399;
+        --emerald-soft: rgba(16, 185, 129, 0.15);
+        --emerald-border: rgba(52, 211, 153, 0.35);
+        --amber: #fbbf24;
+        --amber-soft: rgba(245, 158, 11, 0.14);
+        --amber-border: rgba(251, 191, 36, 0.35);
+        --rose: #fb7185;
+        --rose-soft: rgba(244, 63, 94, 0.14);
+        --rose-border: rgba(251, 113, 133, 0.35);
+        --cam-bg: #030913;
+        --shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        max-width: 100%;
+        overflow-x: hidden;
+        background-color: var(--bg);
+        color: var(--text);
+        font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+
+      h1,
+      h2,
+      h3,
+      .font-display {
+        font-family: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
+        margin: 0;
+      }
+
+      .mono {
+        font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .app-shell {
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* Top Navigation Bar (3-zone contract) */
+      .topbar {
+        background: var(--surface);
+        border-bottom: 1px solid var(--border);
+        position: sticky;
+        top: 0;
+        z-index: 30;
+      }
+
+      .topbar-inner {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 0 16px;
+        height: 54px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .brand-btn {
+        background: none;
+        border: none;
+        padding: 4px 0;
+        color: var(--text);
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        white-space: nowrap;
+        flex-shrink: 0;
+        cursor: pointer;
+      }
+
+      .header-step {
+        display: none;
+        font-size: 12px;
+        color: var(--text-muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      @media (min-width: 560px) {
+        .header-step {
+          display: block;
+        }
+      }
+
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-shrink: 0;
+      }
+
+      .lang-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: var(--text-muted);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .lang-select {
+        background: transparent;
+        border: none;
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 500;
+        font-family: inherit;
+        cursor: pointer;
+        outline: none;
+        padding: 2px 0;
+      }
+
+      .lang-select option {
+        background: var(--surface);
+        color: var(--text);
+      }
+
+      .text-link-btn {
+        background: none;
+        border: none;
+        padding: 4px 2px;
+        color: var(--accent);
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .text-link-btn:hover {
+        opacity: 0.85;
+      }
+
+      .progress-track {
+        width: 100%;
+        height: 3px;
+        background: var(--border-soft);
+        overflow: hidden;
+      }
+
+      .progress-fill {
+        height: 100%;
+        width: 100%;
+        background: linear-gradient(90deg, #38bdf8, #2563eb);
+        transform-origin: left center;
+        transform: scaleX(0.25);
+        transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      /* Main Card Stage */
+      .main-stage {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 18px 14px 28px;
+      }
+
+      .stage-container {
+        width: 100%;
+        max-width: 560px;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-card);
+        padding: 22px 18px;
+        box-shadow: var(--shadow);
+        animation: cardEnter 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+      }
+
+      @media (min-width: 520px) {
+        .card {
+          padding: 28px;
+        }
+      }
+
+      @keyframes cardEnter {
+        from {
+          opacity: 0;
+          transform: translateY(14px) scale(0.98);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      .card-top-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .icon-badge {
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        background: var(--sky-soft);
+        border: 1px solid rgba(14, 165, 233, 0.28);
+        color: var(--sky);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .kicker {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--sky);
+      }
+
+      .title {
+        margin-top: 12px;
+        font-size: 24px;
+        line-height: 1.2;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text);
+        text-wrap: balance;
+      }
+
+      .subtitle {
+        margin: 8px 0 0;
+        font-size: 14px;
+        line-height: 1.55;
+        color: var(--text-muted);
+      }
+
+      /* Checklist */
+      .check-list {
+        margin-top: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .check-item {
+        width: 100%;
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+        padding: 13px 14px;
+        border-radius: 13px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text);
+        text-align: left;
+        font-family: inherit;
+        font-size: 14px;
+        line-height: 1.45;
+        cursor: pointer;
+        transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+      }
+
+      .check-item:active {
+        transform: scale(0.985);
+      }
+
+      .check-item.checked {
+        border-color: var(--accent);
+        background: var(--sky-soft);
+      }
+
+      .check-box {
+        margin-top: 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        border: 1.5px solid var(--text-subtle);
+        background: var(--surface);
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+      }
+
+      .check-item.checked .check-box {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #0b172a;
+      }
+
+      html:not(.tg-dark) .check-item.checked .check-box {
+        color: #ffffff;
+      }
+
+      .card-footer {
+        margin-top: 22px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border-soft);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      @media (min-width: 520px) {
+        .card-footer {
+          flex-direction: row;
+          align-items: center;
+          justify-content: space-between;
+        }
+      }
+
+      .privacy-inline {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .privacy-inline.safe {
+        color: var(--emerald);
+        font-weight: 500;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 10px 20px;
+        border-radius: var(--radius-btn);
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 600;
+        border: 1px solid transparent;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: background-color 0.16s ease, transform 0.12s ease, opacity 0.16s ease;
+      }
+
+      .btn:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+
+      .btn-primary {
+        background: var(--accent);
+        color: #ffffff;
+      }
+
+      html.tg-dark .btn-primary {
+        color: #061322;
+      }
+
+      .btn-primary:hover:not(:disabled) {
+        background: var(--accent-hover);
+      }
+
+      .btn-primary:disabled {
+        background: var(--border);
+        color: var(--text-subtle);
+        cursor: not-allowed;
+      }
+
+      .btn-secondary {
+        background: var(--surface);
+        color: var(--text);
+        border-color: var(--border);
+      }
+
+      .btn-secondary:hover {
+        background: var(--surface-soft);
+      }
+
+      .btn-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border-soft);
+      }
+
+      /* FAQ List */
+      .faq-list {
+        margin-top: 16px;
+        border-top: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+      }
+
+      .faq-item {
+        padding: 14px 0;
+      }
+
+      .faq-item + .faq-item {
+        border-top: 1px solid var(--border-soft);
+      }
+
+      .faq-q {
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text);
+        margin: 0;
+      }
+
+      .faq-a {
+        margin: 5px 0 0;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--text-muted);
+      }
+
+      /* Scanner */
+      .scanner-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--border-soft);
+      }
+
+      .pose-steps {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        font-size: 12px;
+      }
+
+      .pose-step {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--text-subtle);
+      }
+
+      .pose-step.active {
+        color: var(--sky);
+        font-weight: 600;
+      }
+
+      .pose-step.done {
+        color: var(--emerald);
+        font-weight: 600;
+      }
+
+      .pose-title {
+        margin-top: 6px;
+        font-size: 19px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--text);
+      }
+
+      .pose-hint {
+        margin: 4px 0 0;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      .pose-hint.danger {
+        color: var(--rose);
+        font-weight: 500;
+      }
+
+      .icon-actions {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+
+      .icon-btn {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        border: none;
+        background: transparent;
+        color: var(--text-muted);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+
+      .icon-btn:hover {
+        background: var(--surface-soft);
+        color: var(--text);
+      }
+
+      .viewport-wrap {
+        margin-top: 14px;
+        position: relative;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        max-height: 380px;
+        background: var(--cam-bg);
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid var(--border);
+      }
+
+      .cam-video,
+      .cam-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        transform: scaleX(-1);
+      }
+
+      .cam-canvas {
+        pointer-events: none;
+      }
+
+      .cam-overlay-svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
+      .cam-status-scrim {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        padding: 10px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 12px;
+        color: #ffffff;
+        background: linear-gradient(to top, rgba(7, 18, 34, 0.85), rgba(7, 18, 34, 0.25), transparent);
+      }
+
+      .cam-state-overlay {
+        position: absolute;
+        inset: 0;
+        background: rgba(7, 18, 34, 0.86);
+        color: #ffffff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 20px;
+        gap: 8px;
+        z-index: 4;
+      }
+
+      .hidden {
+        display: none !important;
+      }
+
+      /* Yaw Gauge */
+      .gauge-wrap {
+        margin-top: 14px;
+      }
+
+      .gauge-labels {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--text-subtle);
+        margin-bottom: 6px;
+      }
+
+      .gauge-labels .active {
+        color: var(--sky);
+        font-weight: 600;
+      }
+
+      .gauge-track {
+        position: relative;
+        height: 8px;
+        border-radius: 999px;
+        background: var(--border-soft);
+        overflow: hidden;
+      }
+
+      .gauge-zone {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        border-radius: 999px;
+        background: rgba(14, 165, 233, 0.28);
+        transition: left 0.2s ease, width 0.2s ease, background-color 0.2s ease;
+      }
+
+      .gauge-zone.matched {
+        background: rgba(16, 185, 129, 0.35);
+      }
+
+      .gauge-thumb-track {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+        transition: transform 0.08s ease-out;
+      }
+
+      .gauge-thumb {
+        width: 12px;
+        height: 100%;
+        border-radius: 999px;
+        background: var(--accent);
+      }
+
+      .gauge-thumb.matched {
+        background: #10b981;
+      }
+
+      /* Analyzing Spinner */
+      .center-box {
+        text-align: center;
+        padding: 18px 6px;
+      }
+
+      .pulse-ring-wrap {
+        position: relative;
+        width: 64px;
+        height: 64px;
+        margin: 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .pulse-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        border: 1.5px solid var(--sky);
+        animation: pulseOut 1.8s ease-in-out infinite;
+      }
+
+      @keyframes pulseOut {
+        0%,
+        100% {
+          transform: scale(1);
+          opacity: 0.45;
+        }
+        50% {
+          transform: scale(1.38);
+          opacity: 0;
+        }
+      }
+
+      .circle-icon {
+        width: 56px;
+        height: 56px;
+        border-radius: 999px;
+        background: var(--sky-soft);
+        border: 1px solid rgba(14, 165, 233, 0.35);
+        color: var(--sky);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 0 auto;
+      }
+
+      .circle-icon.success {
+        background: var(--emerald-soft);
+        border-color: var(--emerald-border);
+        color: var(--emerald);
+      }
+
+      .circle-icon.warning {
+        background: var(--amber-soft);
+        border-color: var(--amber-border);
+        color: var(--amber);
+      }
+
+      .circle-icon.danger {
+        background: var(--rose-soft);
+        border-color: var(--rose-border);
+        color: var(--rose);
+      }
+
+      .spin {
+        animation: spin 0.9s linear infinite;
+      }
+
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      /* Verdict Banner & Stats */
+      .verdict-banner {
+        margin-top: 14px;
+        padding: 16px;
+        border-radius: 14px;
+        border: 1px solid var(--emerald-border);
+        background: var(--emerald-soft);
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+      }
+
+      .verdict-banner.warning {
+        border-color: var(--amber-border);
+        background: var(--amber-soft);
+      }
+
+      .verdict-banner.danger {
+        border-color: var(--rose-border);
+        background: var(--rose-soft);
+      }
+
+      .verdict-status-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--emerald);
+      }
+
+      .verdict-banner.warning .verdict-status-label {
+        color: var(--amber);
+      }
+
+      .verdict-banner.danger .verdict-status-label {
+        color: var(--rose);
+      }
+
+      .metrics-grid {
+        margin-top: 20px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--border);
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 16px;
+      }
+
+      @media (min-width: 480px) {
+        .metrics-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+
+      .metric-label {
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      .metric-value {
+        margin-top: 6px;
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+      }
+
+      .metric-big {
+        font-size: 28px;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .metric-unit {
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      .summary-dl {
+        margin: 10px 0 0;
+      }
+
+      .summary-row {
+        padding: 10px 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 13px;
+      }
+
+      @media (min-width: 480px) {
+        .summary-row {
+          flex-direction: row;
+          justify-content: space-between;
+          align-items: center;
+          gap: 16px;
+        }
+      }
+
+      .summary-row + .summary-row {
+        border-top: 1px solid var(--border-soft);
+      }
+
+      .summary-row dt {
+        color: var(--text-muted);
+      }
+
+      .summary-row dd {
+        margin: 0;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .summary-row dd.safe {
+        color: var(--emerald);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation-duration: 0.01ms !important;
+          animation-iteration-count: 1 !important;
+          transition-duration: 0.01ms !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <button type="button" id="brandBtn" class="brand-btn font-display">Qveris</button>
+          <div id="headerStepLabel" class="header-step mono"></div>
+          <div class="header-actions">
+            <label class="lang-wrap">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <path d="M2 12h20"></path>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+              </svg>
+              <select id="langSelect" class="lang-select" aria-label="Язык интерфейса">
+                <option value="ru">Русский</option>
+                <option value="en">English</option>
+                <option value="uk">Українська</option>
+                <option value="es">Español</option>
+                <option value="de">Deutsch</option>
+                <option value="fr">Français</option>
+              </select>
+            </label>
+            <button type="button" id="restartBtn" class="text-link-btn"></button>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div id="topProgressFill" class="progress-fill"></div>
+        </div>
+      </header>
+
+      <main class="main-stage">
+        <div id="stageRoot" class="stage-container"></div>
+      </main>
+    </div>
+
+    <script type="module">
+      // =====================================================================
+      // 1. КОНФИГУРАЦИЯ И ПЕРЕМЕННЫЕ TELEGRAM WEBAPP
+      // =====================================================================
+      const VERIFY_API_ENDPOINT = '/api/verify-age'; // Укажите URL вашего бэкенда для 3D-анализа
+      const SUPABASE_URL = 'https://YOUR_PROJECT_ID.supabase.co';
+      const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+      const MONTHLY_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+      const LOCAL_LIMIT_STORAGE_KEY = 'qveris_tg_limit_v1';
+
+      const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (tg) {
+        tg.ready();
+        tg.expand();
+        if (tg.colorScheme === 'dark') {
+          document.documentElement.classList.add('tg-dark');
+        }
+        tg.onEvent && tg.onEvent('themeChanged', () => {
+          document.documentElement.classList.toggle('tg-dark', tg.colorScheme === 'dark');
+        });
+      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        document.documentElement.classList.add('tg-dark');
+      }
+
+      // Данные текущего пользователя и стартовый параметр Telegram Mini App
+      const TELEGRAM_USER_ID = tg?.initDataUnsafe?.user?.id ?? null;
+      const TELEGRAM_START_PARAM = tg?.initDataUnsafe?.start_param ?? '';
+
+      // =====================================================================
+      // 2. ЗАГЛУШКИ ДЛЯ SUPABASE (ПРОВЕРКА ЛИМИТА И СОХРАНЕНИЕ СТАТУСА)
+      // =====================================================================
+
+      /**
+       * Проверяет, не проходил ли пользователь проверку в текущем месяце (Supabase + локальный резерв).
+       * Возвращает { allowed: boolean, nextAvailableAt: number | null }.
+       */
+      async function checkMonthlyLimit(telegramId) {
+        const forceReverify = /(?:reverify|retry|force|reset|again)/i.test(TELEGRAM_START_PARAM);
+        if (forceReverify) {
+          return { allowed: true, nextAvailableAt: null };
+        }
+
+        // --- ПРИМЕР ИНТЕГРАЦИИ SUPABASE ---
+        // if (telegramId && !SUPABASE_URL.includes('YOUR_PROJECT_ID')) {
+        //   const res = await fetch(
+        //     `${SUPABASE_URL}/rest/v1/verifications?telegram_id=eq.${encodeURIComponent(telegramId)}&order=verified_at.desc&limit=1`,
+        //     {
+        //       headers: {
+        //         apikey: SUPABASE_ANON_KEY,
+        //         Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        //       },
+        //     }
+        //   );
+        //   const rows = await res.json();
+        //   if (Array.isArray(rows) && rows[0]?.next_available_at) {
+        //     const nextAt = new Date(rows[0].next_available_at).getTime();
+        //     if (Number.isFinite(nextAt) && nextAt > Date.now()) {
+        //       return { allowed: false, nextAvailableAt: nextAt };
+        //     }
+        //   }
+        // }
+
+        try {
+          const storageKey = `${LOCAL_LIMIT_STORAGE_KEY}_${telegramId || 'guest'}`;
+          const raw = localStorage.getItem(storageKey);
+          if (!raw) return { allowed: true, nextAvailableAt: null };
+          const parsed = JSON.parse(raw);
+          if (parsed?.nextAvailableAt && parsed.nextAvailableAt > Date.now()) {
+            if (TELEGRAM_START_PARAM && TELEGRAM_START_PARAM !== parsed.startParam) {
+              return { allowed: true, nextAvailableAt: null };
+            }
+            return { allowed: false, nextAvailableAt: parsed.nextAvailableAt };
+          }
+          localStorage.removeItem(storageKey);
+        } catch {
+          // Игнорируем ограничения localStorage
+        }
+        return { allowed: true, nextAvailableAt: null };
+      }
+
+      /**
+       * Сохраняет итоговый статус проверки БЕЗ фотографий и биометрических данных.
+       */
+      async function saveVerificationResult(data) {
+        const nextAvailableAt = Date.now() + MONTHLY_COOLDOWN_MS;
+        const recordPayload = {
+          telegram_id: TELEGRAM_USER_ID,
+          start_param: TELEGRAM_START_PARAM,
+          session_id: data.sessionId,
+          is_live_3d_human: Boolean(data.isLive3DHuman),
+          is_adult: Boolean(data.isAdult),
+          estimated_age_point: data.estimatedAgePoint,
+          verified_at: new Date().toISOString(),
+          next_available_at: new Date(nextAvailableAt).toISOString(),
+        };
+
+        // --- ПРИМЕР ИНТЕГРАЦИИ SUPABASE ---
+        // if (!SUPABASE_URL.includes('YOUR_PROJECT_ID')) {
+        //   await fetch(`${SUPABASE_URL}/rest/v1/verifications`, {
+        //     method: 'POST',
+        //     headers: {
+        //       'Content-Type': 'application/json',
+        //       apikey: SUPABASE_ANON_KEY,
+        //       Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        //       Prefer: 'return=minimal',
+        //     },
+        //     body: JSON.stringify(recordPayload),
+        //   });
+        // }
+
+        try {
+          const storageKey = `${LOCAL_LIMIT_STORAGE_KEY}_${TELEGRAM_USER_ID || 'guest'}`;
+          localStorage.setItem(
+            storageKey,
+            JSON.stringify({
+              nextAvailableAt,
+              startParam: TELEGRAM_START_PARAM,
+              sessionId: recordPayload.session_id,
+            })
+          );
+        } catch {
+          // Игнорируем ограничения localStorage
+        }
+        return nextAvailableAt;
+      }
+
+      // =====================================================================
+      // 3. ФИЛЬТРАЦИЯ ТЕХНИЧЕСКИХ ЛОГОВ MEDIAPIPE / TFLITE
+      // =====================================================================
+      const MEDIAPIPE_NOISE_RE =
+        /(?:INFO:\s*Created TensorFlow Lite|Created TensorFlow Lite XNNPACK delegate|Graph successfully started|OpenGL error checking|GL version:|I\d{4}\s+\d{2}:\d{2}:\d{2}|W\d{4}\s+\d{2}:\d{2}:\d{2})/i;
+      let probingGpu = false;
+
+      (function installMediaPipeLogFilter() {
+        if (typeof console === 'undefined' || typeof console.error !== 'function') return;
+        const origError = console.error.bind(console);
+        const origDebug = (console.debug || console.log).bind(console);
+        console.error = (...args) => {
+          const txt = args.map((a) => (typeof a === 'string' ? a : a?.message || '')).join(' ');
+          if (MEDIAPIPE_NOISE_RE.test(txt) || (probingGpu && /mediapipe|tflite|xnnpack|webgl/i.test(txt))) {
+            origDebug(...args);
+            return;
+          }
+          origError(...args);
+        };
+      })();
+
+      // =====================================================================
+      // 4. ЛОКАЛИЗАЦИЯ (RU / EN / UK / ES / DE / FR)
+      // =====================================================================
+      const TRANSLATIONS = {
+        ru: {
+          pageTitle: 'Qveris — Приватная 3D-проверка возраста',
+          restart: 'Сначала',
+          steps: {
+            consent: 'Шаг 1 из 4 · Подготовка',
+            faq: 'Шаг 2 из 4 · Вопросы',
+            scanner: 'Шаг 3 из 4 · 3D-сканер',
+            analyzing: 'Шаг 4 из 4 · Проверка',
+            result: 'Готово',
+            closed: 'Завершено',
+            error: 'Ошибка камеры',
+          },
+          consentTitle: 'Проверка возраста',
+          consentSub:
+            'Отметьте три пункта ниже. После этого камера определит возраст по 3D-скану лица без сохранения снимков.',
+          checks: [
+            'На лице нет тёмных очков, маски или других предметов',
+            'Лицо хорошо освещено спереди, без сильного света сзади',
+            'Согласен на быстрый 3D-анализ без сохранения фотографий',
+          ],
+          privacyNote: 'Фото удаляются сразу после проверки',
+          nextBtn: 'Далее',
+          faqKicker: 'Шаг 2 из 4 · Популярные вопросы',
+          faqTitle: 'Перед запуском камеры',
+          faqs: [
+            {
+              q: 'Мои фото точно нигде не сохраняются?',
+              a: 'Да. Кадры передаются в оперативную память на пару секунд для проверки и сразу удаляются. На диске, в базе или в браузере ничего не остаётся.',
+            },
+            {
+              q: 'Зачем поворачивать голову влево и вправо?',
+              a: 'Так проверка убеждается, что перед камерой живой человек в 3D, а не фотография на экране телефона или распечатка.',
+            },
+            {
+              q: 'Нужно ли что-то нажимать во время съёмки?',
+              a: 'Нет, всё происходит автоматически: просто смотрите прямо, а затем плавно поверните голову влево и вправо.',
+            },
+          ],
+          autoOffNote: 'Камера выключится автоматически сразу после третьего ракурса',
+          backBtn: 'Назад',
+          startScanBtn: 'Начать проверку',
+          poses: {
+            center: { title: 'Смотрите прямо в камеру', short: 'Прямо' },
+            left: { title: 'Плавно поверните голову влево', short: 'Влево' },
+            right: { title: 'Плавно поверните голову вправо', short: 'Вправо' },
+          },
+          hints: {
+            connecting: 'Включаем камеру...',
+            centerFace: 'Поместите лицо в центр овала',
+            moveCloser: 'Подвиньтесь чуть ближе к камере',
+            moveBack: 'Отодвиньтесь немного дальше',
+            keepInOval: 'Расположите лицо внутри овала',
+            holdStill: 'Отлично, задержитесь на мгновение...',
+            lookStraight: 'Посмотрите прямо в камеру',
+            leftCaptured: 'Отлично, левый ракурс зафиксирован',
+            turnLeft: 'Слегка поверните голову влево',
+            turnCenter: 'Чуть верните голову к центру',
+            rightCaptured: 'Отлично, правый ракурс зафиксирован',
+            turnRight: 'Слегка поверните голову вправо',
+            covered: 'Откройте объектив камеры и добавьте свет спереди',
+          },
+          connectingOverlay: 'Подключаем камеру...',
+          coveredTitle: 'Камера закрыта или слишком темно',
+          coveredBody: 'Откройте объектив и включите свет спереди — сканирование продолжится само',
+          lensBlocked: 'Объектив закрыт',
+          calibrating: 'Настройка камеры...',
+          turnLabel: 'Поворот',
+          gaugeLeft: '← Влево',
+          gaugeCenter: 'Прямо',
+          gaugeRight: 'Вправо →',
+          autoCaptureNote: 'Снимок делается сам, когда вы плавно повернёте голову',
+          cancelBtn: 'Отмена',
+          analyzingTitle: 'Секундочку, проверяем...',
+          analyzingSub: 'Камера уже выключена. ИИ сверяет 3D-объём лица и определяет возраст.',
+          analyzingFooter: 'Фото не сохраняются · память очищается автоматически',
+          resultKicker: 'Готово · Результат проверки',
+          adultLabel: 'Совершеннолетний (18+)',
+          minorLabel: 'Младше 18 лет',
+          coveredLabel: 'Камера закрыта или нет лица',
+          rejectedLabel: '3D-проверка не пройдена',
+          ageHeading: 'Возраст по оценке ИИ',
+          yearsUnit: 'лет',
+          rangePrefix: 'диапазон',
+          noFaceNote: 'Лицо не обнаружено',
+          noLivenessAgeNote: 'Не оценивается без 3D-подлинности',
+          livenessHeading: '3D-подлинность',
+          liveShort: 'живое лицо',
+          rejectedShort: 'отклонено',
+          volumeRow: 'Проверка объёма',
+          savedRow: 'Сохранённые фото',
+          savedZero: '0 файлов · 0 Б',
+          monthlyNote: 'Повторная проверка доступна 1 раз в месяц',
+          closeBtn: 'Закрыть',
+          retryBtn: 'Повторить попытку',
+          closedKicker: 'Проверка завершена',
+          closedTitle: 'Готово, приложение можно закрыть',
+          closedSub: 'Возраст успешно подтверждён. Все снимки удалены из оперативной памяти.',
+          alreadyTitle: 'Проверка в этом месяце уже пройдена',
+          alreadySub: 'Повторное прохождение доступно 1 раз в месяц или по новой ссылке-запросу.',
+          nextDatePrefix: 'Следующая проверка возможна',
+          closedPrivacy: 'Фото и 3D-геометрия не сохраняются',
+          closeHint: 'Вы можете безопасно закрыть это окно в Telegram.',
+          errCameraTitle: 'Не удалось завершить проверку',
+          errNoCamera: 'Браузер не поддерживает доступ к камере (требуется HTTPS).',
+          errDenied: 'Доступ к камере запрещён. Разрешите доступ к камере и попробуйте снова.',
+          errNotFound: 'Камера не найдена на устройстве.',
+          errSensor: 'Не удалось запустить 3D-датчик. Проверьте интернет и обновите страницу.',
+          errGenericCam: 'Ошибка подключения камеры. Убедитесь, что она не занята другим приложением.',
+          errTimeout: 'Сервер проверки не ответил вовремя. Попробуйте ещё раз.',
+          errServer: 'Не удалось связаться с сервером проверки возраста.',
+        },
+        en: {
+          pageTitle: 'Qveris — Private 3D Age Verification',
+          restart: 'Start over',
+          steps: {
+            consent: 'Step 1 of 4 · Setup',
+            faq: 'Step 2 of 4 · FAQ',
+            scanner: 'Step 3 of 4 · 3D Scan',
+            analyzing: 'Step 4 of 4 · Verifying',
+            result: 'Complete',
+            closed: 'Closed',
+            error: 'Camera issue',
+          },
+          consentTitle: 'Age verification',
+          consentSub:
+            'Check the three items below. The camera will estimate your age from a quick 3D scan without storing photos.',
+          checks: [
+            'No sunglasses, face mask, or objects covering my face',
+            'My face is evenly lit from the front without strong backlight',
+            'I agree to a fast 3D check with zero photo storage',
+          ],
+          privacyNote: 'Images are wiped immediately after verification',
+          nextBtn: 'Continue',
+          faqKicker: 'Step 2 of 4 · Popular questions',
+          faqTitle: 'Before opening the camera',
+          faqs: [
+            {
+              q: 'Are my photos really never saved anywhere?',
+              a: 'Yes. Frames stay in temporary memory for a couple of seconds during processing and are wiped right away.',
+            },
+            {
+              q: 'Why do I need to turn my head left and right?',
+              a: 'This confirms there is a real 3D person in front of the lens rather than a flat photo or phone screen.',
+            },
+            {
+              q: 'Do I need to press anything during capture?',
+              a: 'No, everything is automatic: look straight ahead, then smoothly turn left and right.',
+            },
+          ],
+          autoOffNote: 'Camera turns off automatically right after the third angle',
+          backBtn: 'Back',
+          startScanBtn: 'Start scan',
+          poses: {
+            center: { title: 'Look straight at the camera', short: 'Center' },
+            left: { title: 'Slowly turn your head left', short: 'Left' },
+            right: { title: 'Slowly turn your head right', short: 'Right' },
+          },
+          hints: {
+            connecting: 'Starting camera...',
+            centerFace: 'Center your face inside the oval',
+            moveCloser: 'Move slightly closer to the camera',
+            moveBack: 'Move slightly back from the camera',
+            keepInOval: 'Keep your face inside the oval',
+            holdStill: 'Great, hold steady for a moment...',
+            lookStraight: 'Look straight at the camera',
+            leftCaptured: 'Great, left angle captured',
+            turnLeft: 'Gently turn your head slightly left',
+            turnCenter: 'Turn slightly back toward center',
+            rightCaptured: 'Great, right angle captured',
+            turnRight: 'Gently turn your head slightly right',
+            covered: 'Uncover the lens and add front light',
+          },
+          connectingOverlay: 'Starting camera...',
+          coveredTitle: 'Camera covered or too dark',
+          coveredBody: 'Uncover the lens and improve front lighting — scanning resumes automatically',
+          lensBlocked: 'Lens blocked',
+          calibrating: 'Calibrating...',
+          turnLabel: 'Yaw',
+          gaugeLeft: '← Left',
+          gaugeCenter: 'Center',
+          gaugeRight: 'Right →',
+          autoCaptureNote: 'Frames capture automatically as you turn your head',
+          cancelBtn: 'Cancel',
+          analyzingTitle: 'One moment, verifying...',
+          analyzingSub: 'Camera is already off. AI is checking 3D facial depth and estimating age.',
+          analyzingFooter: 'Zero photos stored · memory wiped automatically',
+          resultKicker: 'Complete · Verification result',
+          adultLabel: 'Adult (18+)',
+          minorLabel: 'Under 18',
+          coveredLabel: 'Camera covered or no face',
+          rejectedLabel: '3D liveness check failed',
+          ageHeading: 'AI age estimate',
+          yearsUnit: 'yrs',
+          rangePrefix: 'range',
+          noFaceNote: 'No face detected',
+          noLivenessAgeNote: 'Unavailable without 3D liveness',
+          livenessHeading: '3D liveness',
+          liveShort: 'live person',
+          rejectedShort: 'rejected',
+          volumeRow: 'Depth check',
+          savedRow: 'Saved photos',
+          savedZero: '0 files · 0 B',
+          monthlyNote: 'Verification is limited to once per month',
+          closeBtn: 'Close',
+          retryBtn: 'Try again',
+          closedKicker: 'Verification complete',
+          closedTitle: 'All set — you may close this app',
+          closedSub: 'Your age check is complete and all camera frames were wiped from memory.',
+          alreadyTitle: 'Already verified this month',
+          alreadySub: 'A new scan is available once a month or via a new verification link.',
+          nextDatePrefix: 'Next scan available',
+          closedPrivacy: 'Zero photos or face geometry stored',
+          closeHint: 'You can safely close this Telegram window.',
+          errCameraTitle: 'Could not complete verification',
+          errNoCamera: 'Camera access is not supported here (HTTPS required).',
+          errDenied: 'Camera access denied. Please allow camera permission and try again.',
+          errNotFound: 'No camera detected on this device.',
+          errSensor: 'Could not load 3D face sensor. Check connection and reload.',
+          errGenericCam: 'Unable to open camera. Make sure no other app is using it.',
+          errTimeout: 'Verification server timed out. Please try again.',
+          errServer: 'Could not reach the verification server.',
+        },
+        uk: {
+          pageTitle: 'Qveris — Приватна 3D-перевірка віку',
+          restart: 'Спочатку',
+          steps: {
+            consent: 'Крок 1 з 4 · Підготовка',
+            faq: 'Крок 2 з 4 · Питання',
+            scanner: 'Крок 3 з 4 · 3D-сканер',
+            analyzing: 'Крок 4 з 4 · Перевірка',
+            result: 'Готово',
+            closed: 'Завершено',
+            error: 'Помилка камери',
+          },
+          consentTitle: 'Перевірка віку',
+          consentSub:
+            'Позначте три пункти нижче. Після цього камера визначить вік за 3D-сканом обличчя без збереження знімків.',
+          checks: [
+            'На обличчі немає темних окулярів, маски чи інших предметів',
+            'Обличчя добре освітлене спереду, без сильного світла ззаду',
+            'Погоджуюсь на швидкий 3D-аналіз без збереження фотографій',
+          ],
+          privacyNote: 'Фото видаляються одразу після перевірки',
+          nextBtn: 'Далі',
+          faqKicker: 'Крок 2 з 4 · Популярні питання',
+          faqTitle: 'Перед запуском камери',
+          faqs: [
+            {
+              q: 'Мої фото точно ніде не зберігаються?',
+              a: 'Так. Кадри передаються в оперативну памʼять на кілька секунд і одразу видаляються.',
+            },
+            {
+              q: 'Навіщо повертати голову ліворуч і праворуч?',
+              a: 'Так перевірка переконується, що перед камерою жива людина в 3D, а не фотографія чи екран.',
+            },
+            {
+              q: 'Чи потрібно щось натискати під час зйомки?',
+              a: 'Ні, усе автоматично: дивіться прямо, потім плавно поверніть голову ліворуч і праворуч.',
+            },
+          ],
+          autoOffNote: 'Камера вимкнеться автоматично одразу після третього ракурсу',
+          backBtn: 'Назад',
+          startScanBtn: 'Почати перевірку',
+          poses: {
+            center: { title: 'Дивіться прямо в камеру', short: 'Прямо' },
+            left: { title: 'Плавно поверніть голову ліворуч', short: 'Ліворуч' },
+            right: { title: 'Плавно поверніть голову праворуч', short: 'Праворуч' },
+          },
+          hints: {
+            connecting: 'Вмикаємо камеру...',
+            centerFace: 'Розташуйте обличчя в центрі овалу',
+            moveCloser: 'Підсуньтеся трохи ближче до камери',
+            moveBack: 'Відсуньтеся трохи далі',
+            keepInOval: 'Тримайте обличчя всередині овалу',
+            holdStill: 'Чудово, затримайтесь на мить...',
+            lookStraight: 'Подивіться прямо в камеру',
+            leftCaptured: 'Чудово, лівий ракурс зафіксовано',
+            turnLeft: 'Злегка поверніть голову ліворуч',
+            turnCenter: 'Трохи поверніть голову до центру',
+            rightCaptured: 'Чудово, правий ракурс зафіксовано',
+            turnRight: 'Злегка поверніть голову праворуч',
+            covered: 'Відкрийте обʼєктив і додайте світла спереду',
+          },
+          connectingOverlay: 'Підключаємо камеру...',
+          coveredTitle: 'Камера закрита або надто темно',
+          coveredBody: 'Відкрийте обʼєктив і увімкніть світло — сканування продовжиться само',
+          lensBlocked: 'Обʼєктив закрито',
+          calibrating: 'Налаштування камери...',
+          turnLabel: 'Поворот',
+          gaugeLeft: '← Ліворуч',
+          gaugeCenter: 'Прямо',
+          gaugeRight: 'Праворуч →',
+          autoCaptureNote: 'Знімок робиться сам під час повороту голови',
+          cancelBtn: 'Скасувати',
+          analyzingTitle: 'Хвилинку, перевіряємо...',
+          analyzingSub: 'Камера вже вимкнена. ШІ звіряє 3D-обʼєм обличчя та визначає вік.',
+          analyzingFooter: 'Фото не зберігаються · памʼять очищається автоматично',
+          resultKicker: 'Готово · Результат перевірки',
+          adultLabel: 'Повнолітній (18+)',
+          minorLabel: 'Молодше 18 років',
+          coveredLabel: 'Камера закрита або немає обличчя',
+          rejectedLabel: '3D-перевірку не пройдено',
+          ageHeading: 'Вік за оцінкою ШІ',
+          yearsUnit: 'р.',
+          rangePrefix: 'діапазон',
+          noFaceNote: 'Обличчя не виявлено',
+          noLivenessAgeNote: 'Не оцінюється без 3D-справжності',
+          livenessHeading: '3D-справжність',
+          liveShort: 'живе обличчя',
+          rejectedShort: 'відхилено',
+          volumeRow: 'Перевірка обʼєму',
+          savedRow: 'Збережені фото',
+          savedZero: '0 файлів · 0 Б',
+          monthlyNote: 'Повторна перевірка доступна 1 раз на місяць',
+          closeBtn: 'Закрити',
+          retryBtn: 'Спробувати знову',
+          closedKicker: 'Перевірку завершено',
+          closedTitle: 'Готово, додаток можна закрити',
+          closedSub: 'Вік підтверджено. Усі знімки видалено з оперативної памʼяті.',
+          alreadyTitle: 'Перевірка цього місяця вже пройдена',
+          alreadySub: 'Повторне проходження доступне 1 раз на місяць або за новим посиланням.',
+          nextDatePrefix: 'Наступна перевірка можлива',
+          closedPrivacy: 'Фото та 3D-геометрія не зберігаються',
+          closeHint: 'Ви можете безпечно закрити це вікно в Telegram.',
+          errCameraTitle: 'Не вдалося завершити перевірку',
+          errNoCamera: 'Браузер не підтримує доступ до камери (потрібен HTTPS).',
+          errDenied: 'Доступ до камери заборонено. Дозвольте камеру і повторіть.',
+          errNotFound: 'Камеру не знайдено на пристрої.',
+          errSensor: 'Не вдалося запустити 3D-датчик. Оновіть сторінку.',
+          errGenericCam: 'Помилка підключення камери.',
+          errTimeout: 'Сервер не відповів вчасно. Повторіть спробу.',
+          errServer: 'Не вдалося зʼєднатися із сервером перевірки.',
+        },
+        es: {
+          pageTitle: 'Qveris — Verificación de edad 3D',
+          restart: 'Reiniciar',
+          steps: {
+            consent: 'Paso 1 de 4 · Preparación',
+            faq: 'Paso 2 de 4 · Preguntas',
+            scanner: 'Paso 3 de 4 · Escáner 3D',
+            analyzing: 'Paso 4 de 4 · Análisis',
+            result: 'Listo',
+            closed: 'Cerrado',
+            error: 'Error de cámara',
+          },
+          consentTitle: 'Verificación de edad',
+          consentSub:
+            'Marca las tres casillas. La cámara estimará tu edad con un escaneo facial 3D rápido sin guardar fotos.',
+          checks: [
+            'No llevo gafas oscuras, mascarilla ni objetos en el rostro',
+            'Mi rostro tiene buena luz frontal sin contraluz fuerte',
+            'Acepto el análisis 3D rápido sin guardar fotografías',
+          ],
+          privacyNote: 'Las imágenes se eliminan al instante tras verificar',
+          nextBtn: 'Continuar',
+          faqKicker: 'Paso 2 de 4 · Preguntas frecuentes',
+          faqTitle: 'Antes de abrir la cámara',
+          faqs: [
+            {
+              q: '¿De verdad no se guardan mis fotos?',
+              a: 'Sí. Los fotogramas permanecen en memoria temporal solo unos segundos y se borran al instante.',
+            },
+            {
+              q: '¿Por qué debo girar la cabeza a izquierda y derecha?',
+              a: 'Así confirmamos que hay una persona real en 3D y no una foto en pantalla o papel.',
+            },
+            {
+              q: '¿Tengo que pulsar algún botón durante la captura?',
+              a: 'No, todo es automático: mira de frente y luego gira suavemente a izquierda y derecha.',
+            },
+          ],
+          autoOffNote: 'La cámara se apaga automáticamente tras el tercer ángulo',
+          backBtn: 'Atrás',
+          startScanBtn: 'Iniciar escaneo',
+          poses: {
+            center: { title: 'Mira directo a la cámara', short: 'Centro' },
+            left: { title: 'Gira suavemente a la izquierda', short: 'Izquierda' },
+            right: { title: 'Gira suavemente a la derecha', short: 'Derecha' },
+          },
+          hints: {
+            connecting: 'Encendiendo cámara...',
+            centerFace: 'Centra tu rostro dentro del óvalo',
+            moveCloser: 'Acércate un poco más a la cámara',
+            moveBack: 'Aléjate un poco de la cámara',
+            keepInOval: 'Mantén tu rostro dentro del óvalo',
+            holdStill: 'Perfecto, mantén un instante...',
+            lookStraight: 'Mira directo a la cámara',
+            leftCaptured: 'Bien, ángulo izquierdo capturado',
+            turnLeft: 'Gira un poco la cabeza a la izquierda',
+            turnCenter: 'Vuelve un poco hacia el centro',
+            rightCaptured: 'Bien, ángulo derecho capturado',
+            turnRight: 'Gira un poco la cabeza a la derecha',
+            covered: 'Descubre la lente y añade luz frontal',
+          },
+          connectingOverlay: 'Conectando cámara...',
+          coveredTitle: 'Cámara tapada o muy oscuro',
+          coveredBody: 'Descubre la lente e ilumina tu rostro — el escaneo continuará solo',
+          lensBlocked: 'Lente tapada',
+          calibrating: 'Calibrando...',
+          turnLabel: 'Giro',
+          gaugeLeft: '← Izq.',
+          gaugeCenter: 'Centro',
+          gaugeRight: 'Der. →',
+          autoCaptureNote: 'Las capturas se toman solas al girar la cabeza',
+          cancelBtn: 'Cancelar',
+          analyzingTitle: 'Un momento, verificando...',
+          analyzingSub: 'La cámara ya está apagada. La IA comprueba el volumen 3D y estima tu edad.',
+          analyzingFooter: 'No se guardan fotos · memoria borrada automáticamente',
+          resultKicker: 'Listo · Resultado',
+          adultLabel: 'Mayor de edad (18+)',
+          minorLabel: 'Menor de 18 años',
+          coveredLabel: 'Cámara tapada o sin rostro',
+          rejectedLabel: 'Verificación 3D fallida',
+          ageHeading: 'Edad estimada por IA',
+          yearsUnit: 'años',
+          rangePrefix: 'rango',
+          noFaceNote: 'No se detectó rostro',
+          noLivenessAgeNote: 'No disponible sin prueba 3D',
+          livenessHeading: 'Autenticidad 3D',
+          liveShort: 'persona real',
+          rejectedShort: 'rechazado',
+          volumeRow: 'Análisis 3D',
+          savedRow: 'Fotos guardadas',
+          savedZero: '0 archivos · 0 B',
+          monthlyNote: 'La verificación está limitada a una vez al mes',
+          closeBtn: 'Cerrar',
+          retryBtn: 'Intentar de nuevo',
+          closedKicker: 'Verificación completada',
+          closedTitle: 'Listo, ya puedes cerrar la app',
+          closedSub: 'Edad verificada e imágenes eliminadas de la memoria temporal.',
+          alreadyTitle: 'Ya verificado este mes',
+          alreadySub: 'Puedes repetir la verificación una vez al mes o con un nuevo enlace.',
+          nextDatePrefix: 'Próxima verificación',
+          closedPrivacy: 'Sin guardar fotos ni biometría',
+          closeHint: 'Ya puedes cerrar esta ventana en Telegram.',
+          errCameraTitle: 'No se pudo completar la verificación',
+          errNoCamera: 'Acceso a cámara no compatible (requiere HTTPS).',
+          errDenied: 'Permiso de cámara denegado. Habilítalo e inténtalo de nuevo.',
+          errNotFound: 'No se detectó ninguna cámara.',
+          errSensor: 'No se pudo iniciar el sensor 3D. Recarga la página.',
+          errGenericCam: 'No se pudo abrir la cámara.',
+          errTimeout: 'El servidor tardó demasiado en responder.',
+          errServer: 'Error de conexión con el servidor de verificación.',
+        },
+        de: {
+          pageTitle: 'Qveris — 3D-Altersprüfung',
+          restart: 'Neu starten',
+          steps: {
+            consent: 'Schritt 1 von 4 · Vorbereitung',
+            faq: 'Schritt 2 von 4 · Fragen',
+            scanner: 'Schritt 3 von 4 · 3D-Scanner',
+            analyzing: 'Schritt 4 von 4 · Prüfung',
+            result: 'Fertig',
+            closed: 'Beendet',
+            error: 'Kamerafehler',
+          },
+          consentTitle: 'Altersprüfung',
+          consentSub:
+            'Bestätige die drei Punkte unten. Die Kamera schätzt dein Alter per 3D-Scan – ganz ohne Fotos zu speichern.',
+          checks: [
+            'Keine dunkle Brille, Maske oder Verdeckung im Gesicht',
+            'Mein Gesicht ist gleichmäßig von vorn beleuchtet',
+            'Ich stimme einer schnellen 3D-Prüfung ohne Fotospeicherung zu',
+          ],
+          privacyNote: 'Bilder werden direkt nach der Prüfung gelöscht',
+          nextBtn: 'Weiter',
+          faqKicker: 'Schritt 2 von 4 · Häufige Fragen',
+          faqTitle: 'Vor dem Kamerastart',
+          faqs: [
+            {
+              q: 'Werden meine Fotos wirklich nirgends gespeichert?',
+              a: 'Ja. Die Aufnahmen bleiben nur wenige Sekunden im Arbeitsspeicher und werden sofort gelöscht.',
+            },
+            {
+              q: 'Warum muss ich den Kopf nach links und rechts drehen?',
+              a: 'So erkennt das System eine echte 3D-Person statt eines Fotos oder Bildschirms.',
+            },
+            {
+              q: 'Muss ich einen Auslöser drücken?',
+              a: 'Nein, alles läuft automatisch: kurz geradeaus schauen, dann sanft links und rechts drehen.',
+            },
+          ],
+          autoOffNote: 'Die Kamera schaltet sich nach dem dritten Winkel automatisch aus',
+          backBtn: 'Zurück',
+          startScanBtn: 'Prüfung starten',
+          poses: {
+            center: { title: 'Schau gerade in die Kamera', short: 'Mitte' },
+            left: { title: 'Kopf leicht nach links drehen', short: 'Links' },
+            right: { title: 'Kopf leicht nach rechts drehen', short: 'Rechts' },
+          },
+          hints: {
+            connecting: 'Kamera wird gestartet...',
+            centerFace: 'Gesicht mittig im Oval platzieren',
+            moveCloser: 'Etwas näher an die Kamera kommen',
+            moveBack: 'Etwas weiter zurücktreten',
+            keepInOval: 'Gesicht innerhalb des Ovals halten',
+            holdStill: 'Sehr gut, kurz ruhig halten...',
+            lookStraight: 'Gerade in die Kamera schauen',
+            leftCaptured: 'Perfekt, linker Winkel erfasst',
+            turnLeft: 'Kopf sanft etwas nach links drehen',
+            turnCenter: 'Etwas zurück zur Mitte drehen',
+            rightCaptured: 'Perfekt, rechter Winkel erfasst',
+            turnRight: 'Kopf sanft etwas nach rechts drehen',
+            covered: 'Linse freigeben und für Frontlicht sorgen',
+          },
+          connectingOverlay: 'Kamera wird verbunden...',
+          coveredTitle: 'Kamera verdeckt oder zu dunkel',
+          coveredBody: 'Linse freimachen und Licht einschalten — es geht automatisch weiter',
+          lensBlocked: 'Linse verdeckt',
+          calibrating: 'Kalibrierung...',
+          turnLabel: 'Drehung',
+          gaugeLeft: '← Links',
+          gaugeCenter: 'Mitte',
+          gaugeRight: 'Rechts →',
+          autoCaptureNote: 'Aufnahme erfolgt automatisch bei leichter Kopfdrehung',
+          cancelBtn: 'Abbrechen',
+          analyzingTitle: 'Einen Moment, wird geprüft...',
+          analyzingSub: 'Kamera ist bereits aus. KI prüft 3D-Tiefe und schätzt das Alter.',
+          analyzingFooter: 'Keine Fotos gespeichert · Speicher wird geleert',
+          resultKicker: 'Fertig · Prüfergebnis',
+          adultLabel: 'Volljährig (18+)',
+          minorLabel: 'Unter 18 Jahre',
+          coveredLabel: 'Kamera verdeckt oder kein Gesicht',
+          rejectedLabel: '3D-Prüfung nicht bestanden',
+          ageHeading: 'KI-Altersschätzung',
+          yearsUnit: 'J.',
+          rangePrefix: 'Bereich',
+          noFaceNote: 'Kein Gesicht erkannt',
+          noLivenessAgeNote: 'Ohne 3D-Echtheit nicht verfügbar',
+          livenessHeading: '3D-Echtheit',
+          liveShort: 'echte Person',
+          rejectedShort: 'abgelehnt',
+          volumeRow: 'Tiefenprüfung',
+          savedRow: 'Gespeicherte Fotos',
+          savedZero: '0 Dateien · 0 B',
+          monthlyNote: 'Prüfung ist auf einmal pro Monat begrenzt',
+          closeBtn: 'Schließen',
+          retryBtn: 'Erneut versuchen',
+          closedKicker: 'Prüfung abgeschlossen',
+          closedTitle: 'Fertig — du kannst die App schließen',
+          closedSub: 'Altersprüfung abgeschlossen und Aufnahmen aus dem Speicher gelöscht.',
+          alreadyTitle: 'Diesen Monat bereits geprüft',
+          alreadySub: 'Eine erneute Prüfung ist einmal pro Monat oder über einen neuen Link möglich.',
+          nextDatePrefix: 'Nächste Prüfung möglich',
+          closedPrivacy: 'Keine Fotos oder Biometrie gespeichert',
+          closeHint: 'Du kannst dieses Telegram-Fenster jetzt sicher schließen.',
+          errCameraTitle: 'Prüfung fehlgeschlagen',
+          errNoCamera: 'Kein Kamerazugriff (HTTPS erforderlich).',
+          errDenied: 'Kamerazugriff verweigert. Bitte erlauben und erneut versuchen.',
+          errNotFound: 'Keine Kamera gefunden.',
+          errSensor: '3D-Sensor konnte nicht geladen werden.',
+          errGenericCam: 'Kamera konnte nicht geöffnet werden.',
+          errTimeout: 'Zeitüberschreitung beim Prüfserver.',
+          errServer: 'Verbindungsfehler zum Prüfserver.',
+        },
+        fr: {
+          pageTitle: 'Qveris — Vérification d’âge 3D',
+          restart: 'Recommencer',
+          steps: {
+            consent: 'Étape 1 sur 4 · Préparation',
+            faq: 'Étape 2 sur 4 · Questions',
+            scanner: 'Étape 3 sur 4 · Scanner 3D',
+            analyzing: 'Étape 4 sur 4 · Analyse',
+            result: 'Terminé',
+            closed: 'Fermé',
+            error: 'Problème caméra',
+          },
+          consentTitle: 'Vérification d’âge',
+          consentSub:
+            'Cochez les trois cases ci-dessous. La caméra estimera votre âge par scan facial 3D sans enregistrer aucune photo.',
+          checks: [
+            'Pas de lunettes noires, masque ou objet devant le visage',
+            'Mon visage est bien éclairé de face sans fort contre-jour',
+            'J’accepte une analyse 3D rapide sans conservation de photos',
+          ],
+          privacyNote: 'Images supprimées immédiatement après vérification',
+          nextBtn: 'Continuer',
+          faqKicker: 'Étape 2 sur 4 · Questions fréquentes',
+          faqTitle: 'Avant d’activer la caméra',
+          faqs: [
+            {
+              q: 'Mes photos ne sont vraiment conservées nulle part ?',
+              a: 'Oui. Les images restent en mémoire vive quelques secondes puis sont effacées immédiatement.',
+            },
+            {
+              q: 'Pourquoi tourner la tête à gauche et à droite ?',
+              a: 'Cela prouve qu’une vraie personne en 3D est devant l’objectif, et non une photo ou un écran.',
+            },
+            {
+              q: 'Faut-il appuyer sur un bouton pendant la capture ?',
+              a: 'Non, tout est automatique : regardez droit devant, puis tournez doucement à gauche et à droite.',
+            },
+          ],
+          autoOffNote: 'La caméra s’éteint automatiquement après le troisième angle',
+          backBtn: 'Retour',
+          startScanBtn: 'Lancer le scan',
+          poses: {
+            center: { title: 'Regardez droit vers la caméra', short: 'Face' },
+            left: { title: 'Tournez doucement à gauche', short: 'Gauche' },
+            right: { title: 'Tournez doucement à droite', short: 'Droite' },
+          },
+          hints: {
+            connecting: 'Activation de la caméra...',
+            centerFace: 'Placez votre visage au centre de l’ovale',
+            moveCloser: 'Approchez-vous un peu de la caméra',
+            moveBack: 'Éloignez-vous légèrement de la caméra',
+            keepInOval: 'Gardez votre visage dans l’ovale',
+            holdStill: 'Parfait, ne bougez plus un instant...',
+            lookStraight: 'Regardez droit vers la caméra',
+            leftCaptured: 'Parfait, angle gauche capturé',
+            turnLeft: 'Tournez légèrement la tête à gauche',
+            turnCenter: 'Revenez un peu vers le centre',
+            rightCaptured: 'Parfait, angle droit capturé',
+            turnRight: 'Tournez légèrement la tête à droite',
+            covered: 'Dégagez l’objectif et éclairez votre visage',
+          },
+          connectingOverlay: 'Connexion caméra...',
+          coveredTitle: 'Caméra obstruée ou trop sombre',
+          coveredBody: 'Dégagez l’objectif et ajoutez de la lumière — la capture reprendra seule',
+          lensBlocked: 'Objectif obstrué',
+          calibrating: 'Calibrage...',
+          turnLabel: 'Angle',
+          gaugeLeft: '← Gauche',
+          gaugeCenter: 'Face',
+          gaugeRight: 'Droite →',
+          autoCaptureNote: 'Capture automatique lorsque vous tournez la tête',
+          cancelBtn: 'Annuler',
+          analyzingTitle: 'Un instant, vérification...',
+          analyzingSub: 'La caméra est déjà coupée. L’IA vérifie le relief 3D et estime l’âge.',
+          analyzingFooter: 'Aucune photo enregistrée · mémoire effacée',
+          resultKicker: 'Terminé · Résultat',
+          adultLabel: 'Majeur (18+)',
+          minorLabel: 'Moins de 18 ans',
+          coveredLabel: 'Caméra obstruée ou visage absent',
+          rejectedLabel: 'Contrôle 3D non validé',
+          ageHeading: 'Âge estimé par l’IA',
+          yearsUnit: 'ans',
+          rangePrefix: 'plage',
+          noFaceNote: 'Aucun visage détecté',
+          noLivenessAgeNote: 'Indisponible sans validation 3D',
+          livenessHeading: 'Authenticité 3D',
+          liveShort: 'visage réel',
+          rejectedShort: 'rejeté',
+          volumeRow: 'Analyse 3D',
+          savedRow: 'Photos enregistrées',
+          savedZero: '0 fichiers · 0 o',
+          monthlyNote: 'La vérification est limitée à une fois par mois',
+          closeBtn: 'Fermer',
+          retryBtn: 'Réessayer',
+          closedKicker: 'Vérification terminée',
+          closedTitle: 'C’est prêt — vous pouvez fermer l’app',
+          closedSub: 'Vérification terminée et images effacées de la mémoire.',
+          alreadyTitle: 'Déjà vérifié ce mois-ci',
+          alreadySub: 'Une nouvelle vérification est possible une fois par mois ou via un nouveau lien.',
+          nextDatePrefix: 'Prochaine vérification',
+          closedPrivacy: 'Aucune photo ni biométrie conservée',
+          closeHint: 'Vous pouvez fermer cette fenêtre Telegram en toute sécurité.',
+          errCameraTitle: 'Échec de la vérification',
+          errNoCamera: 'Accès caméra impossible (HTTPS requis).',
+          errDenied: 'Accès caméra refusé. Autorisez la caméra et réessayez.',
+          errNotFound: 'Aucune caméra détectée.',
+          errSensor: 'Impossible de charger le capteur 3D.',
+          errGenericCam: 'Impossible d’ouvrir la caméra.',
+          errTimeout: 'Délai d’attente dépassé.',
+          errServer: 'Erreur de connexion au serveur.',
+        },
+      };
+
+      function detectInitialLocale() {
+        const tgLang = tg?.initDataUnsafe?.user?.language_code;
+        const candidates = [tgLang, ...(navigator.languages || [navigator.language])];
+        for (const item of candidates) {
+          if (!item) continue;
+          const code = String(item).toLowerCase().split(/[-_]/)[0];
+          if (TRANSLATIONS[code]) return code;
+          if (code === 'be' || code === 'kk' || code === 'ky' || code === 'uz') return 'ru';
+        }
+        return 'en';
+      }
+
+      // =====================================================================
+      // 5. АУДИО-ОТКЛИК (WEB AUDIO API)
+      // =====================================================================
+      let audioCtx = null;
+      let soundOn = true;
+
+      function unlockAudio() {
+        try {
+          const Ctx = window.AudioContext || window.webkitAudioContext;
+          if (!Ctx) return;
+          if (!audioCtx) audioCtx = new Ctx();
+          if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        } catch {}
+      }
+
+      function playChime(type) {
+        if (!soundOn || !audioCtx) return;
+        try {
+          const now = audioCtx.currentTime;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = 'sine';
+          const freq = type === 'lock' ? 740 : type === 'complete' ? 920 : type === 'error' ? 240 : 520;
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.06, now);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + (type === 'complete' ? 0.25 : 0.14));
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(now);
+          osc.stop(now + 0.26);
+        } catch {}
+      }
+
+      // =====================================================================
+      // 6. СОСТОЯНИЕ ПРИЛОЖЕНИЯ И MEDIAPIPE 3D FACE LANDMARKER
+      // =====================================================================
+      const state = {
+        locale: detectInitialLocale(),
+        stage: 'consent', // consent | faq | scanner | analyzing | result | closed | error
+        checks: [false, false, false],
+        result: null,
+        errorMsg: '',
+        nextAvailableAt: null,
+        alreadyVerified: false,
+      };
+
+      let cachedLandmarkerPromise = null;
+      let mediaPipeModule = null;
+
+      async function getLandmarker() {
+        if (cachedLandmarkerPromise) return cachedLandmarkerPromise;
+        cachedLandmarkerPromise = (async () => {
+          try {
+            mediaPipeModule = await import(
+              'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs'
+            );
+            const { FaceLandmarker, FilesetResolver } = mediaPipeModule;
+            const vision = await FilesetResolver.forVisionTasks(
+              'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm'
+            );
+            const modelUrl =
+              'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+
+            try {
+              probingGpu = true;
+              return await FaceLandmarker.createFromOptions(vision, {
+                baseOptions: { modelAssetPath: modelUrl, delegate: 'GPU' },
+                runningMode: 'VIDEO',
+                numFaces: 1,
+                minFaceDetectionConfidence: 0.42,
+                minFacePresenceConfidence: 0.42,
+                minTrackingConfidence: 0.42,
+                outputFaceBlendshapes: true,
+              });
+            } catch {
+              probingGpu = false;
+              return await FaceLandmarker.createFromOptions(vision, {
+                baseOptions: { modelAssetPath: modelUrl, delegate: 'CPU' },
+                runningMode: 'VIDEO',
+                numFaces: 1,
+                minFaceDetectionConfidence: 0.42,
+                minFacePresenceConfidence: 0.42,
+                minTrackingConfidence: 0.42,
+                outputFaceBlendshapes: true,
+              });
+            } finally {
+              probingGpu = false;
+            }
+          } catch (err) {
+            cachedLandmarkerPromise = null;
+            return null;
+          }
+        })();
+        return cachedLandmarkerPromise;
+      }
+
+      // Состояние активного сканера для корректного освобождения камеры
+      let activeScannerCleanup = null;
+
+      function escapeHtml(value) {
+        return String(value ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function getT() {
+        return TRANSLATIONS[state.locale] || TRANSLATIONS.en;
+      }
+
+      function updateChrome() {
+        const t = getT();
+        document.documentElement.lang = state.locale;
+        document.title = t.pageTitle;
+        document.getElementById('langSelect').value = state.locale;
+        document.getElementById('headerStepLabel').textContent = t.steps[state.stage] || '';
+        const restartBtn = document.getElementById('restartBtn');
+        restartBtn.textContent = t.restart;
+        restartBtn.classList.toggle('hidden', state.stage === 'closed');
+
+        const progressMap = {
+          consent: 0.25,
+          faq: 0.5,
+          scanner: 0.75,
+          analyzing: 0.92,
+          result: 1,
+          closed: 1,
+          error: 0.75,
+        };
+        document.getElementById('topProgressFill').style.transform = `scaleX(${progressMap[state.stage] || 0.25})`;
+      }
+
+      function setStage(nextStage) {
+        if (activeScannerCleanup && nextStage !== 'scanner') {
+          activeScannerCleanup();
+          activeScannerCleanup = null;
+        }
+        state.stage = nextStage;
+        updateChrome();
+        render();
+      }
+
+      // =====================================================================
+      // 7. ОТРИСОВКА ВСЕХ 4 ШАГОВ + РЕЗУЛЬТАТА
+      // =====================================================================
+      function render() {
+        const root = document.getElementById('stageRoot');
+        const t = getT();
+
+        if (state.stage === 'consent') {
+          const allOk = state.checks.every(Boolean);
+          root.innerHTML = `
+            <div class="card">
+              <div class="card-top-row">
+                <div class="icon-badge">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+                    <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+                    <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+                    <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+                    <path d="M8 14s1.5 2 4 2 4-2 4-2"></path>
+                    <path d="M9 9h.01"></path>
+                    <path d="M15 9h.01"></path>
+                  </svg>
+                </div>
+                <span class="kicker mono">${escapeHtml(t.steps.consent)}</span>
+              </div>
+              <h1 class="title">${escapeHtml(t.consentTitle)}</h1>
+              <p class="subtitle">${escapeHtml(t.consentSub)}</p>
+              <div class="check-list">
+                ${t.checks
+                  .map(
+                    (label, idx) => `
+                  <button type="button" class="check-item ${state.checks[idx] ? 'checked' : ''}" data-check="${idx}" role="checkbox" aria-checked="${state.checks[idx]}">
+                    <span class="check-box">
+                      ${
+                        state.checks[idx]
+                          ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+                          : ''
+                      }
+                    </span>
+                    <span>${escapeHtml(label)}</span>
+                  </button>`
+                  )
+                  .join('')}
+              </div>
+              <div class="card-footer">
+                <div class="privacy-inline safe">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <polyline points="9 12 11 14 15 10"></polyline>
+                  </svg>
+                  <span>${escapeHtml(t.privacyNote)}</span>
+                </div>
+                <button type="button" id="consentNextBtn" class="btn btn-primary" ${allOk ? '' : 'disabled'}>
+                  <span>${escapeHtml(t.nextBtn)}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+                </button>
+              </div>
+            </div>
+          `;
+          root.querySelectorAll('[data-check]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const i = Number(btn.getAttribute('data-check'));
+              state.checks[i] = !state.checks[i];
+              render();
+            });
+          });
+          document.getElementById('consentNextBtn').addEventListener('click', () => {
+            unlockAudio();
+            getLandmarker();
+            setStage('faq');
+          });
+          return;
+        }
+
+        if (state.stage === 'faq') {
+          root.innerHTML = `
+            <div class="card">
+              <div class="kicker mono">${escapeHtml(t.faqKicker)}</div>
+              <h2 class="title" style="margin-top:8px;">${escapeHtml(t.faqTitle)}</h2>
+              <div class="faq-list">
+                ${t.faqs
+                  .map(
+                    (f) => `
+                  <div class="faq-item">
+                    <h3 class="faq-q">${escapeHtml(f.q)}</h3>
+                    <p class="faq-a">${escapeHtml(f.a)}</p>
+                  </div>`
+                  )
+                  .join('')}
+              </div>
+              <div class="privacy-inline safe" style="margin-top:16px;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+                <span>${escapeHtml(t.autoOffNote)}</span>
+              </div>
+              <div class="btn-row">
+                <button type="button" id="faqBackBtn" class="btn btn-secondary">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5"></path><path d="m12 19-7-7 7-7"></path></svg>
+                  <span>${escapeHtml(t.backBtn)}</span>
+                </button>
+                <button type="button" id="faqStartBtn" class="btn btn-primary">
+                  <span>${escapeHtml(t.startScanBtn)}</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></svg>
+                </button>
+              </div>
+            </div>
+          `;
+          document.getElementById('faqBackBtn').addEventListener('click', () => setStage('consent'));
+          document.getElementById('faqStartBtn').addEventListener('click', () => {
+            unlockAudio();
+            setStage('scanner');
+          });
+          return;
+        }
+
+        if (state.stage === 'scanner') {
+          startScannerUI(root, t);
+          return;
+        }
+
+        if (state.stage === 'analyzing') {
+          root.innerHTML = `
+            <div class="card center-box">
+              <div class="pulse-ring-wrap">
+                <span class="pulse-ring"></span>
+                <div class="circle-icon">
+                  <svg class="spin" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
+                  </svg>
+                </div>
+              </div>
+              <h2 class="title" style="font-size:21px;margin-top:20px;">${escapeHtml(t.analyzingTitle)}</h2>
+              <p class="subtitle" style="max-width:380px;margin:8px auto 0;">${escapeHtml(t.analyzingSub)}</p>
+              <div class="mono" style="margin-top:20px;font-size:12px;color:var(--text-subtle);">${escapeHtml(t.analyzingFooter)}</div>
+            </div>
+          `;
+          return;
+        }
+
+        if (state.stage === 'result' && state.result) {
+          const r = state.result;
+          const isLive = Boolean(r.isLive3DHuman);
+          const isCovered =
+            r.detectedPresentationType === 'camera_covered' ||
+            r.detectedPresentationType === 'insufficient_visibility';
+          const tone = isLive ? '' : isCovered ? 'warning' : 'danger';
+          const statusLabel = isLive
+            ? r.ageCategoryLabel || (r.isAdult ? t.adultLabel : t.minorLabel)
+            : isCovered
+              ? t.coveredLabel
+              : t.rejectedLabel;
+
+          root.innerHTML = `
+            <div class="card">
+              <div class="kicker mono">${escapeHtml(t.resultKicker)}</div>
+              <div class="verdict-banner ${tone}">
+                <div>
+                  <div class="verdict-status-label">${escapeHtml(statusLabel)}</div>
+                  <h2 class="title" style="font-size:20px;margin-top:4px;">${escapeHtml(r.verdictHeadline || statusLabel)}</h2>
+                  <p class="subtitle" style="margin-top:6px;">${escapeHtml(r.verdictSummary || '')}</p>
+                </div>
+              </div>
+              <div class="metrics-grid">
+                <div>
+                  <div class="metric-label">${escapeHtml(t.ageHeading)}</div>
+                  ${
+                    isLive
+                      ? `<div class="metric-value">
+                           <span class="metric-big mono">${escapeHtml(r.estimatedAgePoint)}</span>
+                           <span class="metric-unit">${escapeHtml(t.yearsUnit)} · ${escapeHtml(t.rangePrefix)} ${escapeHtml(r.estimatedAgeMin)}–${escapeHtml(r.estimatedAgeMax)}</span>
+                         </div>`
+                      : `<div style="margin-top:8px;font-size:15px;font-weight:600;color:var(--text-muted);">${escapeHtml(isCovered ? t.noFaceNote : t.noLivenessAgeNote)}</div>`
+                  }
+                </div>
+                <div>
+                  <div class="metric-label">${escapeHtml(t.livenessHeading)}</div>
+                  <div class="metric-value">
+                    <span class="metric-big mono">${escapeHtml(r.livenessConfidence)}%</span>
+                    <span class="metric-unit">${escapeHtml(isLive ? t.liveShort : t.rejectedShort)}</span>
+                  </div>
+                </div>
+              </div>
+              <dl class="summary-dl">
+                <div class="summary-row">
+                  <dt>${escapeHtml(t.volumeRow)}</dt>
+                  <dd>${escapeHtml(r.spoofRiskReason || '—')}</dd>
+                </div>
+                <div class="summary-row">
+                  <dt>${escapeHtml(t.savedRow)}</dt>
+                  <dd class="safe mono">${escapeHtml(t.savedZero)}</dd>
+                </div>
+              </dl>
+              <div class="card-footer">
+                <div class="mono" style="font-size:12px;color:var(--text-subtle);">
+                  #${escapeHtml(r.sessionId || 'QVR')}${isLive ? ` · ${escapeHtml(t.monthlyNote)}` : ''}
+                </div>
+                ${
+                  isLive
+                    ? `<button type="button" id="verdictCloseBtn" class="btn btn-primary">${escapeHtml(t.closeBtn)}</button>`
+                    : `<button type="button" id="verdictRetryBtn" class="btn btn-primary">${escapeHtml(t.retryBtn)}</button>`
+                }
+              </div>
+            </div>
+          `;
+          if (isLive) {
+            document.getElementById('verdictCloseBtn').addEventListener('click', () => {
+              state.alreadyVerified = false;
+              setStage('closed');
+              if (tg && typeof tg.close === 'function') {
+                setTimeout(() => tg.close(), 180);
+              }
+            });
+          } else {
+            document.getElementById('verdictRetryBtn').addEventListener('click', () => {
+              state.checks = [false, false, false];
+              setStage('consent');
+            });
+          }
+          return;
+        }
+
+        if (state.stage === 'closed') {
+          const nextStr = state.nextAvailableAt
+            ? new Intl.DateTimeFormat(state.locale, {
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+              }).format(new Date(state.nextAvailableAt))
+            : '';
+
+          root.innerHTML = `
+            <div class="card center-box">
+              <div class="circle-icon success">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                  <polyline points="22 4 12 14.01 9 11.01"></polyline>
+                </svg>
+              </div>
+              <div class="kicker mono" style="margin-top:16px;">${escapeHtml(t.closedKicker)}</div>
+              <h2 class="title" style="margin-top:6px;">${escapeHtml(state.alreadyVerified ? t.alreadyTitle : t.closedTitle)}</h2>
+              <p class="subtitle" style="max-width:400px;margin:8px auto 0;">${escapeHtml(state.alreadyVerified ? t.alreadySub : t.closedSub)}</p>
+              ${
+                nextStr
+                  ? `<div class="mono" style="margin-top:14px;font-size:12px;color:var(--sky);font-weight:600;">${escapeHtml(t.nextDatePrefix)}: ${escapeHtml(nextStr)}</div>`
+                  : ''
+              }
+              <div style="margin-top:22px;padding-top:16px;border-top:1px solid var(--border-soft);display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);">
+                <span style="color:var(--emerald);font-weight:600;">${escapeHtml(t.closedPrivacy)}</span>
+                <span>${escapeHtml(t.closeHint)}</span>
+              </div>
+            </div>
+          `;
+          return;
+        }
+
+        if (state.stage === 'error') {
+          root.innerHTML = `
+            <div class="card center-box">
+              <div class="circle-icon danger">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="8" x2="12" y2="12"></line>
+                  <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                </svg>
+              </div>
+              <h2 class="title" style="font-size:20px;margin-top:16px;">${escapeHtml(t.errCameraTitle)}</h2>
+              <p class="subtitle" style="max-width:400px;margin:8px auto 0;">${escapeHtml(state.errorMsg)}</p>
+              <div class="btn-row" style="justify-content:center;">
+                <button type="button" id="errBackBtn" class="btn btn-secondary">${escapeHtml(t.backBtn)}</button>
+                <button type="button" id="errRetryBtn" class="btn btn-primary">${escapeHtml(t.retryBtn)}</button>
+              </div>
+            </div>
+          `;
+          document.getElementById('errBackBtn').addEventListener('click', () => setStage('faq'));
+          document.getElementById('errRetryBtn').addEventListener('click', () => {
+            unlockAudio();
+            setStage('scanner');
+          });
+        }
+      }
+
+      // =====================================================================
+      // 8. ЖИВОЙ 3D-СКАНЕР КАМЕРЫ (ШАГ 3)
+      // =====================================================================
+      async function startScannerUI(root, t) {
+        const POSE_ORDER = ['center', 'left', 'right'];
+        const ringCirc = 2 * Math.PI * 124;
+
+        root.innerHTML = `
+          <div class="card">
+            <div class="scanner-head">
+              <div>
+                <div id="poseStepsRow" class="pose-steps mono"></div>
+                <h2 id="poseTitleEl" class="pose-title"></h2>
+                <p id="poseHintEl" class="pose-hint">${escapeHtml(t.hints.connecting)}</p>
+              </div>
+              <div class="icon-actions">
+                <button type="button" id="soundToggleBtn" class="icon-btn" aria-label="Звук"></button>
+                <button type="button" id="scanCloseBtn" class="icon-btn" aria-label="${escapeHtml(t.cancelBtn)}">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="viewport-wrap">
+              <video id="camVideo" class="cam-video" autoplay playsinline muted></video>
+              <canvas id="camCanvas" class="cam-canvas"></canvas>
+
+              <div id="connectingOverlay" class="cam-state-overlay">
+                <svg class="spin" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#38BDF8" stroke-width="2.2"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>
+                <span style="font-size:13px;color:#cbd5e1;">${escapeHtml(t.connectingOverlay)}</span>
+              </div>
+
+              <div id="coveredOverlay" class="cam-state-overlay hidden">
+                <div style="font-size:15px;font-weight:700;color:#fbbf24;">${escapeHtml(t.coveredTitle)}</div>
+                <div style="font-size:12px;color:#cbd5e1;max-width:260px;">${escapeHtml(t.coveredBody)}</div>
+              </div>
+
+              <svg class="cam-overlay-svg" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+                <defs>
+                  <mask id="qveris-oval-mask">
+                    <rect width="400" height="300" fill="white"></rect>
+                    <ellipse cx="200" cy="150" rx="86" ry="114" fill="black"></ellipse>
+                  </mask>
+                </defs>
+                <rect width="400" height="300" fill="rgba(7, 18, 34, 0.38)" mask="url(#qveris-oval-mask)"></rect>
+                <ellipse id="ovalStroke" cx="200" cy="150" rx="86" ry="114" fill="none" stroke="rgba(255,255,255,0.72)" stroke-width="2.5"></ellipse>
+                <circle id="progressRing" cx="200" cy="150" r="124" fill="none" stroke="#0EA5E9" stroke-width="4" stroke-dasharray="${ringCirc}" stroke-dashoffset="${ringCirc}" stroke-linecap="round" transform="rotate(-90 200 150)"></circle>
+              </svg>
+
+              <div class="cam-status-scrim mono">
+                <span id="yawBadge">${escapeHtml(t.calibrating)}</span>
+                <span id="poseCountBadge">0 / 3</span>
+              </div>
+            </div>
+
+            <div class="gauge-wrap">
+              <div class="gauge-labels mono">
+                <span id="gLeft">${escapeHtml(t.gaugeLeft)}</span>
+                <span id="gCenter">${escapeHtml(t.gaugeCenter)}</span>
+                <span id="gRight">${escapeHtml(t.gaugeRight)}</span>
+              </div>
+              <div class="gauge-track">
+                <div id="gaugeZone" class="gauge-zone" style="left:34%;width:32%;"></div>
+                <div id="gaugeThumbTrack" class="gauge-thumb-track">
+                  <span id="gaugeThumb" class="gauge-thumb"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <span style="font-size:12px;color:var(--text-muted);">${escapeHtml(t.autoCaptureNote)}</span>
+              <button type="button" id="scanCancelBtn" class="btn btn-secondary">${escapeHtml(t.cancelBtn)}</button>
+            </div>
+          </div>
+        `;
+
+        const video = document.getElementById('camVideo');
+        const canvas = document.getElementById('camCanvas');
+        const ctx = canvas.getContext('2d');
+        const probe = document.createElement('canvas');
+        probe.width = 24;
+        probe.height = 18;
+        const probeCtx = probe.getContext('2d', { willReadFrequently: true });
+
+        let stream = null;
+        let rafId = null;
+        let stopped = false;
+        let poseIndex = 0;
+        let holdProgress = 0;
+        let baselineYaw = 0;
+        let smoothedYaw = 0;
+        let lastLoopTs = performance.now();
+        let lastInfTs = 0;
+        let lastLumaTs = 0;
+        let lastVideoTime = -1;
+        let cameraCovered = false;
+        const capturedFrames = [];
+        const telemetry = {
+          meshDetected: false,
+          depthSum: 0,
+          depthCount: 0,
+          minYaw: 0,
+          maxYaw: 0,
+          hasYaw: false,
+          centerYawDeg: 0,
+          leftYawDeg: 0,
+          rightYawDeg: 0,
+          blinkDetected: false,
+          sampleCount: 0,
+        };
+
+        function updateSoundIcon() {
+          document.getElementById('soundToggleBtn').innerHTML = soundOn
+            ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>'
+            : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>';
+        }
+
+        function updatePoseHeader() {
+          const pose = POSE_ORDER[poseIndex];
+          document.getElementById('poseStepsRow').innerHTML = POSE_ORDER.map((p, idx) => {
+            const cls = idx < poseIndex ? 'done' : idx === poseIndex ? 'active' : '';
+            return `<span class="pose-step ${cls}">${idx + 1}. ${escapeHtml(t.poses[p].short)}</span>`;
+          }).join('');
+          document.getElementById('poseTitleEl').textContent = t.poses[pose].title;
+          document.getElementById('poseCountBadge').textContent = `${poseIndex} / 3`;
+          document.getElementById('gLeft').className = pose === 'left' ? 'active' : '';
+          document.getElementById('gCenter').className = pose === 'center' ? 'active' : '';
+          document.getElementById('gRight').className = pose === 'right' ? 'active' : '';
+          const gz = document.getElementById('gaugeZone');
+          if (pose === 'left') {
+            gz.style.left = '0%';
+            gz.style.width = '37%';
+          } else if (pose === 'center') {
+            gz.style.left = '34%';
+            gz.style.width = '32%';
+          } else {
+            gz.style.left = '63%';
+            gz.style.width = '37%';
+          }
+        }
+
+        function cleanupHardware() {
+          stopped = true;
+          if (rafId) cancelAnimationFrame(rafId);
+          if (stream) {
+            stream.getTracks().forEach((tr) => tr.stop());
+            stream = null;
+          }
+          if (video) video.srcObject = null;
+        }
+
+        activeScannerCleanup = cleanupHardware;
+        updateSoundIcon();
+        updatePoseHeader();
+
+        document.getElementById('soundToggleBtn').addEventListener('click', () => {
+          soundOn = !soundOn;
+          updateSoundIcon();
+          if (soundOn) playChime('start');
+        });
+        document.getElementById('scanCloseBtn').addEventListener('click', () => setStage('faq'));
+        document.getElementById('scanCancelBtn').addEventListener('click', () => setStage('faq'));
+
+        if (!navigator.mediaDevices?.getUserMedia) {
+          state.errorMsg = t.errNoCamera;
+          setStage('error');
+          return;
+        }
+
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false,
+          });
+          if (stopped) {
+            cleanupHardware();
+            return;
+          }
+          video.srcObject = stream;
+          await video.play().catch(() => {});
+          document.getElementById('connectingOverlay').classList.add('hidden');
+        } catch (err) {
+          const name = err?.name || '';
+          state.errorMsg =
+            name === 'NotAllowedError' || name === 'PermissionDeniedError'
+              ? t.errDenied
+              : name === 'NotFoundError'
+                ? t.errNotFound
+                : t.errGenericCam;
+          setStage('error');
+          return;
+        }
+
+        const landmarker = await getLandmarker();
+        if (stopped) return;
+        if (!landmarker) {
+          state.errorMsg = t.errSensor;
+          setStage('error');
+          return;
+        }
+
+        playChime('start');
+
+        function captureFrame(yawDeg) {
+          const w = Math.min(512, video.videoWidth || 640);
+          const h = Math.round(((video.videoHeight || 480) / (video.videoWidth || 640)) * w);
+          const off = document.createElement('canvas');
+          off.width = w;
+          off.height = h;
+          const octx = off.getContext('2d');
+          octx.drawImage(video, 0, 0, w, h);
+          const dataUrl = off.toDataURL('image/jpeg', 0.82);
+          octx.clearRect(0, 0, w, h);
+          off.width = 0;
+          off.height = 0;
+
+          const pose = POSE_ORDER[poseIndex];
+          if (pose === 'center') {
+            telemetry.centerYawDeg = yawDeg;
+            baselineYaw = Math.max(-7, Math.min(7, yawDeg));
+            smoothedYaw -= baselineYaw;
+          } else if (pose === 'left') {
+            telemetry.leftYawDeg = yawDeg;
+          } else {
+            telemetry.rightYawDeg = yawDeg;
+          }
+
+          capturedFrames.push({ pose, dataUrl });
+          holdProgress = 0;
+
+          if (poseIndex + 1 < POSE_ORDER.length) {
+            poseIndex += 1;
+            playChime('lock');
+            updatePoseHeader();
+          } else {
+            cleanupHardware();
+            playChime('complete');
+            submitVerification(capturedFrames, {
+              meshDetected: telemetry.sampleCount > 0,
+              depthReliefScore: telemetry.depthCount ? telemetry.depthSum / telemetry.depthCount : 0,
+              yawRangeDeg: telemetry.hasYaw ? Math.abs(telemetry.maxYaw - telemetry.minYaw) : 0,
+              centerYawDeg: telemetry.centerYawDeg,
+              leftYawDeg: telemetry.leftYawDeg,
+              rightYawDeg: telemetry.rightYawDeg,
+              blinkDetected: telemetry.blinkDetected,
+              sampleCount: telemetry.sampleCount,
+            });
+          }
+        }
+
+        function tick(now) {
+          if (stopped) return;
+          const dt = Math.min(80, Math.max(1, now - lastLoopTs));
+          lastLoopTs = now;
+
+          if (video.readyState >= 2 && video.videoWidth > 0 && now - lastInfTs >= 32) {
+            lastInfTs = now;
+            if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+              canvas.width = video.videoWidth;
+              canvas.height = video.videoHeight;
+            }
+
+            if (now - lastLumaTs >= 320 && probeCtx) {
+              lastLumaTs = now;
+              probeCtx.drawImage(video, 0, 0, 24, 18);
+              const px = probeCtx.getImageData(0, 0, 24, 18).data;
+              let s = 0;
+              let s2 = 0;
+              const n = px.length / 4;
+              for (let i = 0; i < px.length; i += 4) {
+                const y = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+                s += y;
+                s2 += y * y;
+              }
+              const mean = s / n;
+              const std = Math.sqrt(Math.max(0, s2 / n - mean * mean));
+              cameraCovered = mean < 16 || std < 5.5;
+              document.getElementById('coveredOverlay').classList.toggle('hidden', !cameraCovered);
+            }
+
+            const ts = now > lastVideoTime ? now : lastVideoTime + 1;
+            lastVideoTime = ts;
+            let res = null;
+            try {
+              res = landmarker.detectForVideo(video, ts);
+            } catch {}
+
+            const lm = res?.faceLandmarks?.[0];
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            let poseMatched = false;
+            let hintKey = cameraCovered ? 'covered' : 'centerFace';
+            let yawDeg = 0;
+
+            if (!cameraCovered && lm && lm.length >= 468) {
+              let minX = 1, maxX = 0, minY = 1, maxY = 0;
+              for (const p of lm) {
+                if (p.x < minX) minX = p.x;
+                if (p.x > maxX) maxX = p.x;
+                if (p.y < minY) minY = p.y;
+                if (p.y > maxY) maxY = p.y;
+              }
+              const boxW = maxX - minX;
+              const cx = (minX + maxX) / 2;
+              const cy = (minY + maxY) / 2;
+              const nose = lm[1];
+              const leftE = lm[234];
+              const rightE = lm[454];
+              const faceW = Math.max(0.05, Math.abs(rightE.x - leftE.x));
+              const rawYaw = -((nose.x - (leftE.x + rightE.x) / 2) / faceW) * 145;
+              const pose = POSE_ORDER[poseIndex];
+              yawDeg = pose === 'center' ? rawYaw : rawYaw - baselineYaw;
+              smoothedYaw = smoothedYaw * 0.4 + yawDeg * 0.6;
+
+              const zDelta = (leftE.z + rightE.z) / 2 - nose.z;
+              const relief = Math.max(0, Math.min(100, Math.round(((zDelta / faceW) / 0.3) * 100)));
+
+              telemetry.sampleCount += 1;
+              telemetry.depthSum += relief;
+              telemetry.depthCount += 1;
+              if (!telemetry.hasYaw) {
+                telemetry.minYaw = yawDeg;
+                telemetry.maxYaw = yawDeg;
+                telemetry.hasYaw = true;
+              } else {
+                telemetry.minYaw = Math.min(telemetry.minYaw, yawDeg);
+                telemetry.maxYaw = Math.max(telemetry.maxYaw, yawDeg);
+              }
+
+              const cats = res.faceBlendshapes?.[0]?.categories || [];
+              for (const c of cats) {
+                if ((c.categoryName === 'eyeBlinkLeft' || c.categoryName === 'eyeBlinkRight') && c.score > 0.42) {
+                  telemetry.blinkDetected = true;
+                  break;
+                }
+              }
+
+              if (boxW < 0.11) hintKey = 'moveCloser';
+              else if (boxW > 0.88) hintKey = 'moveBack';
+              else if (cx < 0.12 || cx > 0.88 || cy < 0.12 || cy > 0.88) hintKey = 'keepInOval';
+              else if (pose === 'center') {
+                poseMatched = Math.abs(rawYaw) <= 13;
+                hintKey = poseMatched ? 'holdStill' : 'lookStraight';
+              } else if (pose === 'left') {
+                poseMatched = yawDeg <= -8.5 && yawDeg >= -58;
+                hintKey = poseMatched ? 'leftCaptured' : yawDeg > -8.5 ? 'turnLeft' : 'turnCenter';
+              } else {
+                poseMatched = yawDeg >= 8.5 && yawDeg <= 58;
+                hintKey = poseMatched ? 'rightCaptured' : yawDeg < 8.5 ? 'turnRight' : 'turnCenter';
+              }
+
+              // Голубой (или изумрудный при захвате) контур лица
+              ctx.lineWidth = 1.3;
+              ctx.strokeStyle = poseMatched ? 'rgba(16, 185, 129, 0.6)' : 'rgba(56, 189, 248, 0.6)';
+              ctx.beginPath();
+              for (const conn of mediaPipeModule.FaceLandmarker.FACE_LANDMARKS_FACE_OVAL) {
+                const a = lm[conn.start];
+                const b = lm[conn.end];
+                if (!a || !b) continue;
+                ctx.moveTo(a.x * canvas.width, a.y * canvas.height);
+                ctx.lineTo(b.x * canvas.width, b.y * canvas.height);
+              }
+              ctx.stroke();
+            } else {
+              smoothedYaw *= 0.8;
+            }
+
+            holdProgress = poseMatched && !cameraCovered
+              ? Math.min(1, holdProgress + dt / 230)
+              : Math.max(0, holdProgress - dt / 1500);
+
+            document.getElementById('poseHintEl').textContent = t.hints[hintKey];
+            document.getElementById('poseHintEl').className = cameraCovered ? 'pose-hint danger' : 'pose-hint';
+            document.getElementById('ovalStroke').setAttribute(
+              'stroke',
+              cameraCovered ? '#F59E0B' : poseMatched ? '#10B981' : 'rgba(255,255,255,0.72)'
+            );
+            const ring = document.getElementById('progressRing');
+            ring.setAttribute('stroke', poseMatched ? '#10B981' : '#0EA5E9');
+            ring.setAttribute('stroke-dashoffset', String(ringCirc * (1 - holdProgress)));
+
+            const yawRound = Math.round(smoothedYaw);
+            document.getElementById('yawBadge').textContent = cameraCovered
+              ? t.lensBlocked
+              : `${t.turnLabel}: ${yawRound > 0 ? '+' : ''}${yawRound}°`;
+
+            const clamped = Math.max(-35, Math.min(35, yawRound));
+            document.getElementById('gaugeThumbTrack').style.transform = `translateX(${(clamped / 35) * 47}%)`;
+            document.getElementById('gaugeZone').classList.toggle('matched', poseMatched);
+            document.getElementById('gaugeThumb').classList.toggle('matched', poseMatched);
+
+            if (poseMatched && !cameraCovered && holdProgress >= 1) {
+              captureFrame(yawDeg);
+            }
+          }
+          rafId = requestAnimationFrame(tick);
+        }
+
+        rafId = requestAnimationFrame(tick);
+      }
+
+      // =====================================================================
+      // 9. ОТПРАВКА НА АНАЛИЗ И МГНОВЕННАЯ ОЧИСТКА ПАМЯТИ (ШАГ 4)
+      // =====================================================================
+      async function submitVerification(frames, telemetry) {
+        setStage('analyzing');
+        const t = getT();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
+
+        try {
+          const response = await fetch(VERIFY_API_ENDPOINT, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              frames,
+              telemetry,
+              locale: state.locale,
+              telegramUserId: TELEGRAM_USER_ID,
+              startParam: TELEGRAM_START_PARAM,
+            }),
+            signal: controller.signal,
+          });
+
+          const rawText = await response.text();
+          const payload = rawText ? JSON.parse(rawText) : null;
+          if (!response.ok || !payload) {
+            throw new Error(payload?.error || t.errServer);
+          }
+
+          state.result = payload;
+          if (payload.isLive3DHuman) {
+            state.nextAvailableAt = await saveVerificationResult(payload);
+            playChime('complete');
+          } else {
+            playChime('error');
+          }
+          setStage('result');
+        } catch (err) {
+          playChime('error');
+          state.errorMsg = err?.name === 'AbortError' ? t.errTimeout : err?.message || t.errServer;
+          setStage('error');
+        } finally {
+          clearTimeout(timer);
+          // Мгновенная очистка всех изображений из оперативной памяти браузера
+          for (let i = 0; i < frames.length; i += 1) {
+            frames[i].dataUrl = '';
+          }
+          frames.length = 0;
+        }
+      }
+
+      // =====================================================================
+      // 10. ЗАПУСК ПРИЛОЖЕНИЯ
+      // =====================================================================
+      document.getElementById('langSelect').addEventListener('change', (e) => {
+        state.locale = e.target.value;
+        updateChrome();
+        render();
+      });
+
+      document.getElementById('restartBtn').addEventListener('click', () => {
+        state.checks = [false, false, false];
+        state.result = null;
+        setStage('consent');
+      });
+
+      document.getElementById('brandBtn').addEventListener('click', () => {
+        if (state.stage !== 'closed') {
+          state.checks = [false, false, false];
+          setStage('consent');
+        }
+      });
+
+      (async function bootstrap() {
+        const limit = await checkMonthlyLimit(TELEGRAM_USER_ID);
+        if (!limit.allowed) {
+          state.alreadyVerified = true;
+          state.nextAvailableAt = limit.nextAvailableAt;
+          setStage('closed');
+        } else {
+          setStage('consent');
+        }
+      })();
+    </script>
+  </body>
+</html>
