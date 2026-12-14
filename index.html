@@ -931,10 +931,10 @@
       // =====================================================================
       // 1. КОНФИГУРАЦИЯ И ПЕРЕМЕННЫЕ TELEGRAM WEBAPP
       // =====================================================================
-      const VERIFY_API_ENDPOINT = '/api/verify-age'; // Укажите URL вашего бэкенда для 3D-анализа
-      const SUPABASE_URL = 'https://YOUR_PROJECT_ID.supabase.co';
-      const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
-      const MONTHLY_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+      const SUPABASE_URL = 'https://' + 'axsufddifgbraqlghotd.supabase.co';
+      const SUPABASE_ANON_KEY = 'sb_publishable_3ao95ko3PfZqzQFjfiTCbg_6g-xOw80';
+      const VERIFY_API_ENDPOINT = SUPABASE_URL + '/functions/v1/verify-age';
+      const MONTHLY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
       const LOCAL_LIMIT_STORAGE_KEY = 'qveris_tg_limit_v1';
 
       const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
@@ -969,25 +969,26 @@
           return { allowed: true, nextAvailableAt: null };
         }
 
-        // --- ПРИМЕР ИНТЕГРАЦИИ SUPABASE ---
-        // if (telegramId && !SUPABASE_URL.includes('YOUR_PROJECT_ID')) {
-        //   const res = await fetch(
-        //     `${SUPABASE_URL}/rest/v1/verifications?telegram_id=eq.${encodeURIComponent(telegramId)}&order=verified_at.desc&limit=1`,
-        //     {
-        //       headers: {
-        //         apikey: SUPABASE_ANON_KEY,
-        //         Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-        //       },
-        //     }
-        //   );
-        //   const rows = await res.json();
-        //   if (Array.isArray(rows) && rows[0]?.next_available_at) {
-        //     const nextAt = new Date(rows[0].next_available_at).getTime();
-        //     if (Number.isFinite(nextAt) && nextAt > Date.now()) {
-        //       return { allowed: false, nextAvailableAt: nextAt };
-        //     }
-        //   }
-        // }
+        if (telegramId) {
+          try {
+            const res = await fetch(
+              `${SUPABASE_URL}/rest/v1/verifications?telegram_id=eq.${encodeURIComponent(telegramId)}&is_live_3d_human=eq.true&order=verified_at.desc&limit=1`,
+              {
+                headers: {
+                  apikey: SUPABASE_ANON_KEY,
+                  Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+                },
+              }
+            );
+            const rows = await res.json();
+            if (Array.isArray(rows) && rows[0]?.next_available_at) {
+              const nextAt = new Date(rows[0].next_available_at).getTime();
+              if (Number.isFinite(nextAt) && nextAt > Date.now()) {
+                return { allowed: false, nextAvailableAt: nextAt };
+              }
+            }
+          } catch {}
+        }
 
         try {
           const storageKey = `${LOCAL_LIMIT_STORAGE_KEY}_${telegramId || 'guest'}`;
@@ -2594,7 +2595,11 @@
         try {
           const response = await fetch(VERIFY_API_ENDPOINT, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: SUPABASE_ANON_KEY,
+              Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+            },
             body: JSON.stringify({
               frames,
               telemetry,
