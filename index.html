@@ -108,7 +108,7 @@
         flex-direction: column;
       }
 
-      /* Top Navigation Bar (3-zone contract) */
+      /* Top Navigation Bar */
       .topbar {
         background: var(--surface);
         border-bottom: 1px solid var(--border);
@@ -534,6 +534,11 @@
         color: var(--text-muted);
       }
 
+      .pose-hint.ready {
+        color: var(--emerald);
+        font-weight: 500;
+      }
+
       .pose-hint.danger {
         color: var(--rose);
         font-weight: 500;
@@ -677,6 +682,7 @@
         align-items: center;
         justify-content: center;
         pointer-events: none;
+        will-change: transform;
         transition: transform 0.08s ease-out;
       }
 
@@ -689,6 +695,23 @@
 
       .gauge-thumb.matched {
         background: #10b981;
+      }
+
+      .scanner-tip {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: var(--surface-soft);
+        border: 1px solid var(--border);
+        font-size: 12px;
+        line-height: 1.45;
+        color: var(--text-muted);
+      }
+
+      .scanner-tip.warn {
+        background: var(--amber-soft);
+        border-color: var(--amber-border);
+        color: var(--amber);
       }
 
       /* Analyzing Spinner */
@@ -912,6 +935,10 @@
                 <option value="es">Español</option>
                 <option value="de">Deutsch</option>
                 <option value="fr">Français</option>
+                <option value="it">Italiano</option>
+                <option value="pt">Português</option>
+                <option value="tr">Türkçe</option>
+                <option value="kk">Қазақша</option>
               </select>
             </label>
             <button type="button" id="restartBtn" class="text-link-btn"></button>
@@ -931,11 +958,18 @@
       // =====================================================================
       // 1. КОНФИГУРАЦИЯ И ПЕРЕМЕННЫЕ TELEGRAM WEBAPP
       // =====================================================================
-      const SUPABASE_URL = 'https://' + 'axsufddifgbraqlghotd.supabase.co';
+      const SUPABASE_URL = 'https://' + 'axsufddlfgbraqlghotd.supabase.co';
       const SUPABASE_ANON_KEY = 'sb_publishable_3ao95ko3PfZqzQFjfiTCbg_6g-xOw80';
       const VERIFY_API_ENDPOINT = SUPABASE_URL + '/functions/v1/verify-age';
       const MONTHLY_COOLDOWN_MS = 24 * 60 * 60 * 1000;
-      const LOCAL_LIMIT_STORAGE_KEY = 'qveris_tg_limit_v1';
+      const LOCAL_LIMIT_STORAGE_KEY = 'qveris_tg_limit_v2';
+
+      // Пороги поворота головы: требуется заметный уверенный поворот (±17°)
+      const YAW_SCALE = 110;
+      const CENTER_MAX_YAW_DEG = 10;
+      const TURN_MIN_YAW_DEG = 17;
+      const TURN_MAX_YAW_DEG = 62;
+      const HOLD_DURATION_MS = 280;
 
       const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
       if (tg) {
@@ -956,12 +990,12 @@
       const TELEGRAM_START_PARAM = tg?.initDataUnsafe?.start_param ?? '';
 
       // =====================================================================
-      // 2. ЗАГЛУШКИ ДЛЯ SUPABASE (ПРОВЕРКА ЛИМИТА И СОХРАНЕНИЕ СТАТУСА)
+      // 2. ПРОВЕРКА ЛИМИТА В SUPABASE И ЛОКАЛЬНОЕ СОХРАНЕНИЕ СТАТУСА
       // =====================================================================
 
       /**
-       * Проверяет, не проходил ли пользователь проверку в текущем месяце (Supabase + локальный резерв).
-       * Возвращает { allowed: boolean, nextAvailableAt: number | null }.
+       * Проверяет, не проходил ли пользователь проверку за последние 24 часа
+       * через Supabase REST API (с резервным чтением из localStorage при сетевом сбое).
        */
       async function checkMonthlyLimit(telegramId) {
         const forceReverify = /(?:reverify|retry|force|reset|again)/i.test(TELEGRAM_START_PARAM);
@@ -969,25 +1003,35 @@
           return { allowed: true, nextAvailableAt: null };
         }
 
-        if (telegramId) {
+        if (telegramId !== null && telegramId !== undefined && telegramId !== '') {
           try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 5000);
             const res = await fetch(
               `${SUPABASE_URL}/rest/v1/verifications?telegram_id=eq.${encodeURIComponent(telegramId)}&is_live_3d_human=eq.true&order=verified_at.desc&limit=1`,
               {
+                method: 'GET',
                 headers: {
                   apikey: SUPABASE_ANON_KEY,
-                  Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+                  Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
                 },
+                signal: controller.signal,
               }
             );
-            const rows = await res.json();
-            if (Array.isArray(rows) && rows[0]?.next_available_at) {
-              const nextAt = new Date(rows[0].next_available_at).getTime();
-              if (Number.isFinite(nextAt) && nextAt > Date.now()) {
-                return { allowed: false, nextAvailableAt: nextAt };
+            clearTimeout(timer);
+
+            if (res.ok) {
+              const rows = await res.json();
+              if (Array.isArray(rows) && rows[0]?.next_available_at) {
+                const nextAt = new Date(rows[0].next_available_at).getTime();
+                if (Number.isFinite(nextAt) && nextAt > Date.now()) {
+                  return { allowed: false, nextAvailableAt: nextAt };
+                }
               }
             }
-          } catch {}
+          } catch {
+            // Сетевой сбой — используем резерв из localStorage ниже
+          }
         }
 
         try {
@@ -1009,35 +1053,11 @@
       }
 
       /**
-       * Сохраняет итоговый статус проверки БЕЗ фотографий и биометрических данных.
+       * Сохраняет только время следующего допуска (nextAvailableAt) в localStorage.
+       * Запись в базу Supabase выполняет сама Edge-функция verify-age.
        */
       async function saveVerificationResult(data) {
         const nextAvailableAt = Date.now() + MONTHLY_COOLDOWN_MS;
-        const recordPayload = {
-          telegram_id: TELEGRAM_USER_ID,
-          start_param: TELEGRAM_START_PARAM,
-          session_id: data.sessionId,
-          is_live_3d_human: Boolean(data.isLive3DHuman),
-          is_adult: Boolean(data.isAdult),
-          estimated_age_point: data.estimatedAgePoint,
-          verified_at: new Date().toISOString(),
-          next_available_at: new Date(nextAvailableAt).toISOString(),
-        };
-
-        // --- ПРИМЕР ИНТЕГРАЦИИ SUPABASE ---
-        // if (!SUPABASE_URL.includes('YOUR_PROJECT_ID')) {
-        //   await fetch(`${SUPABASE_URL}/rest/v1/verifications`, {
-        //     method: 'POST',
-        //     headers: {
-        //       'Content-Type': 'application/json',
-        //       apikey: SUPABASE_ANON_KEY,
-        //       Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-        //       Prefer: 'return=minimal',
-        //     },
-        //     body: JSON.stringify(recordPayload),
-        //   });
-        // }
-
         try {
           const storageKey = `${LOCAL_LIMIT_STORAGE_KEY}_${TELEGRAM_USER_ID || 'guest'}`;
           localStorage.setItem(
@@ -1045,7 +1065,7 @@
             JSON.stringify({
               nextAvailableAt,
               startParam: TELEGRAM_START_PARAM,
-              sessionId: recordPayload.session_id,
+              sessionId: data?.sessionId || '',
             })
           );
         } catch {
@@ -1076,12 +1096,13 @@
       })();
 
       // =====================================================================
-      // 4. ЛОКАЛИЗАЦИЯ (RU / EN / UK / ES / DE / FR)
+      // 4. ЛОКАЛИЗАЦИЯ НА 10 ЯЗЫКОВ (RU / EN / UK / ES / DE / FR / IT / PT / TR / KK)
       // =====================================================================
       const TRANSLATIONS = {
         ru: {
           pageTitle: 'Qveris — Приватная 3D-проверка возраста',
           restart: 'Сначала',
+          checkingStatus: 'Проверяем статус...',
           steps: {
             consent: 'Шаг 1 из 4 · Подготовка',
             faq: 'Шаг 2 из 4 · Вопросы',
@@ -1109,12 +1130,12 @@
               a: 'Да. Кадры передаются в оперативную память на пару секунд для проверки и сразу удаляются. На диске, в базе или в браузере ничего не остаётся.',
             },
             {
-              q: 'Зачем поворачивать голову влево и вправо?',
+              q: 'Зачем заметно поворачивать голову влево и вправо?',
               a: 'Так проверка убеждается, что перед камерой живой человек в 3D, а не фотография на экране телефона или распечатка.',
             },
             {
               q: 'Нужно ли что-то нажимать во время съёмки?',
-              a: 'Нет, всё происходит автоматически: просто смотрите прямо, а затем плавно поверните голову влево и вправо.',
+              a: 'Нет, всё происходит автоматически: посмотрите прямо, затем уверенно поверните голову влево и вправо до зелёной рамки.',
             },
           ],
           autoOffNote: 'Камера выключится автоматически сразу после третьего ракурса',
@@ -1122,34 +1143,40 @@
           startScanBtn: 'Начать проверку',
           poses: {
             center: { title: 'Смотрите прямо в камеру', short: 'Прямо' },
-            left: { title: 'Плавно поверните голову влево', short: 'Влево' },
-            right: { title: 'Плавно поверните голову вправо', short: 'Вправо' },
+            left: { title: 'Уверенно поверните голову влево', short: 'Влево' },
+            right: { title: 'Уверенно поверните голову вправо', short: 'Вправо' },
           },
           hints: {
-            connecting: 'Включаем камеру...',
+            connecting: 'Включаем камеру и 3D-датчик...',
             centerFace: 'Поместите лицо в центр овала',
             moveCloser: 'Подвиньтесь чуть ближе к камере',
             moveBack: 'Отодвиньтесь немного дальше',
-            keepInOval: 'Расположите лицо внутри овала',
+            keepInOval: 'Держите лицо ровно внутри овала',
             holdStill: 'Отлично, задержитесь на мгновение...',
             lookStraight: 'Посмотрите прямо в камеру',
             leftCaptured: 'Отлично, левый ракурс зафиксирован',
-            turnLeft: 'Слегка поверните голову влево',
-            turnCenter: 'Чуть верните голову к центру',
+            turnLeft: 'Поверните голову заметно влево (примерно на 20°)',
+            turnMoreLeft: 'Доверните голову ещё чуть сильнее влево',
+            turnCenter: 'Чуть верните голову обратно к центру',
             rightCaptured: 'Отлично, правый ракурс зафиксирован',
-            turnRight: 'Слегка поверните голову вправо',
+            turnRight: 'Поверните голову заметно вправо (примерно на 20°)',
+            turnMoreRight: 'Доверните голову ещё чуть сильнее вправо',
             covered: 'Откройте объектив камеры и добавьте свет спереди',
           },
+          scannerTip:
+            'Подсказка: держите телефон на уровне глаз и поворачивайте голову плавно (до ±20°), чтобы датчик не сбивался.',
+          lowFpsTip:
+            'Камера работает чуть медленнее обычного — добавьте свет спереди, не двигайтесь резко и дождитесь зелёного кольца.',
           connectingOverlay: 'Подключаем камеру...',
           coveredTitle: 'Камера закрыта или слишком темно',
           coveredBody: 'Откройте объектив и включите свет спереди — сканирование продолжится само',
           lensBlocked: 'Объектив закрыт',
-          calibrating: 'Настройка камеры...',
+          calibrating: 'Настройка 3D-датчика...',
           turnLabel: 'Поворот',
-          gaugeLeft: '← Влево',
+          gaugeLeft: '← Влево 20°',
           gaugeCenter: 'Прямо',
-          gaugeRight: 'Вправо →',
-          autoCaptureNote: 'Снимок делается сам, когда вы плавно повернёте голову',
+          gaugeRight: '20° Вправо →',
+          autoCaptureNote: 'Снимок сработает сам, когда кольцо станет зелёным',
           cancelBtn: 'Отмена',
           analyzingTitle: 'Секундочку, проверяем...',
           analyzingSub: 'Камера уже выключена. ИИ сверяет 3D-объём лица и определяет возраст.',
@@ -1170,14 +1197,14 @@
           volumeRow: 'Проверка объёма',
           savedRow: 'Сохранённые фото',
           savedZero: '0 файлов · 0 Б',
-          monthlyNote: 'Повторная проверка доступна 1 раз в месяц',
+          monthlyNote: 'Повторная проверка доступна 1 раз в 1 день (24 часа)',
           closeBtn: 'Закрыть',
           retryBtn: 'Повторить попытку',
           closedKicker: 'Проверка завершена',
           closedTitle: 'Готово, приложение можно закрыть',
           closedSub: 'Возраст успешно подтверждён. Все снимки удалены из оперативной памяти.',
-          alreadyTitle: 'Проверка в этом месяце уже пройдена',
-          alreadySub: 'Повторное прохождение доступно 1 раз в месяц или по новой ссылке-запросу.',
+          alreadyTitle: 'Сегодня проверка уже пройдена',
+          alreadySub: 'Повторное прохождение доступно через 1 день (24 часа) или по новой ссылке-запросу.',
           nextDatePrefix: 'Следующая проверка возможна',
           closedPrivacy: 'Фото и 3D-геометрия не сохраняются',
           closeHint: 'Вы можете безопасно закрыть это окно в Telegram.',
@@ -1187,12 +1214,13 @@
           errNotFound: 'Камера не найдена на устройстве.',
           errSensor: 'Не удалось запустить 3D-датчик. Проверьте интернет и обновите страницу.',
           errGenericCam: 'Ошибка подключения камеры. Убедитесь, что она не занята другим приложением.',
-          errTimeout: 'Сервер проверки не ответил вовремя. Попробуйте ещё раз.',
+          errTimeout: 'Сервер проверки не ответил вовремя (55 сек). Попробуйте ещё раз.',
           errServer: 'Не удалось связаться с сервером проверки возраста.',
         },
         en: {
           pageTitle: 'Qveris — Private 3D Age Verification',
           restart: 'Start over',
+          checkingStatus: 'Checking status...',
           steps: {
             consent: 'Step 1 of 4 · Setup',
             faq: 'Step 2 of 4 · FAQ',
@@ -1220,12 +1248,12 @@
               a: 'Yes. Frames stay in temporary memory for a couple of seconds during processing and are wiped right away.',
             },
             {
-              q: 'Why do I need to turn my head left and right?',
+              q: 'Why do I need a clear head turn left and right?',
               a: 'This confirms there is a real 3D person in front of the lens rather than a flat photo or phone screen.',
             },
             {
               q: 'Do I need to press anything during capture?',
-              a: 'No, everything is automatic: look straight ahead, then smoothly turn left and right.',
+              a: 'No, everything is automatic: look straight ahead, then turn clearly left and right until the ring turns green.',
             },
           ],
           autoOffNote: 'Camera turns off automatically right after the third angle',
@@ -1233,34 +1261,40 @@
           startScanBtn: 'Start scan',
           poses: {
             center: { title: 'Look straight at the camera', short: 'Center' },
-            left: { title: 'Slowly turn your head left', short: 'Left' },
-            right: { title: 'Slowly turn your head right', short: 'Right' },
+            left: { title: 'Turn your head clearly left', short: 'Left' },
+            right: { title: 'Turn your head clearly right', short: 'Right' },
           },
           hints: {
-            connecting: 'Starting camera...',
+            connecting: 'Starting camera & 3D sensor...',
             centerFace: 'Center your face inside the oval',
             moveCloser: 'Move slightly closer to the camera',
             moveBack: 'Move slightly back from the camera',
-            keepInOval: 'Keep your face inside the oval',
+            keepInOval: 'Keep your face steady inside the oval',
             holdStill: 'Great, hold steady for a moment...',
             lookStraight: 'Look straight at the camera',
             leftCaptured: 'Great, left angle captured',
-            turnLeft: 'Gently turn your head slightly left',
+            turnLeft: 'Turn your head clearly left (about 20°)',
+            turnMoreLeft: 'Turn a little further left',
             turnCenter: 'Turn slightly back toward center',
             rightCaptured: 'Great, right angle captured',
-            turnRight: 'Gently turn your head slightly right',
+            turnRight: 'Turn your head clearly right (about 20°)',
+            turnMoreRight: 'Turn a little further right',
             covered: 'Uncover the lens and add front light',
           },
+          scannerTip:
+            'Tip: Hold your phone at eye level and turn smoothly (~20°) so tracking stays accurate without jitter.',
+          lowFpsTip:
+            'Camera tracking is running slower than usual — improve front lighting, move steadily, and wait for the green ring.',
           connectingOverlay: 'Starting camera...',
           coveredTitle: 'Camera covered or too dark',
           coveredBody: 'Uncover the lens and improve front lighting — scanning resumes automatically',
           lensBlocked: 'Lens blocked',
-          calibrating: 'Calibrating...',
+          calibrating: 'Calibrating 3D...',
           turnLabel: 'Yaw',
-          gaugeLeft: '← Left',
+          gaugeLeft: '← Left 20°',
           gaugeCenter: 'Center',
-          gaugeRight: 'Right →',
-          autoCaptureNote: 'Frames capture automatically as you turn your head',
+          gaugeRight: '20° Right →',
+          autoCaptureNote: 'Frames capture automatically once the ring turns green',
           cancelBtn: 'Cancel',
           analyzingTitle: 'One moment, verifying...',
           analyzingSub: 'Camera is already off. AI is checking 3D facial depth and estimating age.',
@@ -1281,14 +1315,14 @@
           volumeRow: 'Depth check',
           savedRow: 'Saved photos',
           savedZero: '0 files · 0 B',
-          monthlyNote: 'Verification is limited to once per month',
+          monthlyNote: 'Verification is limited to once per 1 day (24 hours)',
           closeBtn: 'Close',
           retryBtn: 'Try again',
           closedKicker: 'Verification complete',
           closedTitle: 'All set — you may close this app',
           closedSub: 'Your age check is complete and all camera frames were wiped from memory.',
-          alreadyTitle: 'Already verified this month',
-          alreadySub: 'A new scan is available once a month or via a new verification link.',
+          alreadyTitle: 'Already verified today',
+          alreadySub: 'A new scan is available once every 1 day (24 hours) or via a new verification link.',
           nextDatePrefix: 'Next scan available',
           closedPrivacy: 'Zero photos or face geometry stored',
           closeHint: 'You can safely close this Telegram window.',
@@ -1298,12 +1332,13 @@
           errNotFound: 'No camera detected on this device.',
           errSensor: 'Could not load 3D face sensor. Check connection and reload.',
           errGenericCam: 'Unable to open camera. Make sure no other app is using it.',
-          errTimeout: 'Verification server timed out. Please try again.',
+          errTimeout: 'Verification server timed out (55s). Please try again.',
           errServer: 'Could not reach the verification server.',
         },
         uk: {
           pageTitle: 'Qveris — Приватна 3D-перевірка віку',
           restart: 'Спочатку',
+          checkingStatus: 'Перевіряємо статус...',
           steps: {
             consent: 'Крок 1 з 4 · Підготовка',
             faq: 'Крок 2 з 4 · Питання',
@@ -1331,12 +1366,12 @@
               a: 'Так. Кадри передаються в оперативну памʼять на кілька секунд і одразу видаляються.',
             },
             {
-              q: 'Навіщо повертати голову ліворуч і праворуч?',
+              q: 'Навіщо помітно повертати голову ліворуч і праворуч?',
               a: 'Так перевірка переконується, що перед камерою жива людина в 3D, а не фотографія чи екран.',
             },
             {
               q: 'Чи потрібно щось натискати під час зйомки?',
-              a: 'Ні, усе автоматично: дивіться прямо, потім плавно поверніть голову ліворуч і праворуч.',
+              a: 'Ні, усе автоматично: дивіться прямо, потім упевнено поверніть голову ліворуч і праворуч до зеленої рамки.',
             },
           ],
           autoOffNote: 'Камера вимкнеться автоматично одразу після третього ракурсу',
@@ -1344,34 +1379,40 @@
           startScanBtn: 'Почати перевірку',
           poses: {
             center: { title: 'Дивіться прямо в камеру', short: 'Прямо' },
-            left: { title: 'Плавно поверніть голову ліворуч', short: 'Ліворуч' },
-            right: { title: 'Плавно поверніть голову праворуч', short: 'Праворуч' },
+            left: { title: 'Упевнено поверніть голову ліворуч', short: 'Ліворуч' },
+            right: { title: 'Упевнено поверніть голову праворуч', short: 'Праворуч' },
           },
           hints: {
-            connecting: 'Вмикаємо камеру...',
+            connecting: 'Вмикаємо камеру та 3D-датчик...',
             centerFace: 'Розташуйте обличчя в центрі овалу',
             moveCloser: 'Підсуньтеся трохи ближче до камери',
             moveBack: 'Відсуньтеся трохи далі',
-            keepInOval: 'Тримайте обличчя всередині овалу',
+            keepInOval: 'Тримайте обличчя рівно всередині овалу',
             holdStill: 'Чудово, затримайтесь на мить...',
             lookStraight: 'Подивіться прямо в камеру',
             leftCaptured: 'Чудово, лівий ракурс зафіксовано',
-            turnLeft: 'Злегка поверніть голову ліворуч',
+            turnLeft: 'Поверніть голову помітно ліворуч (~20°)',
+            turnMoreLeft: 'Доверніть голову ще трохи сильніше ліворуч',
             turnCenter: 'Трохи поверніть голову до центру',
             rightCaptured: 'Чудово, правий ракурс зафіксовано',
-            turnRight: 'Злегка поверніть голову праворуч',
+            turnRight: 'Поверніть голову помітно праворуч (~20°)',
+            turnMoreRight: 'Доверніть голову ще трохи сильніше праворуч',
             covered: 'Відкрийте обʼєктив і додайте світла спереду',
           },
+          scannerTip:
+            'Підказка: тримайте телефон на рівні очей і повертайте голову плавно (~20°), щоб датчик працював стабільно.',
+          lowFpsTip:
+            'Камера працює трохи повільніше — додайте світла спереду, рухайтесь плавно та дочекайтеся зеленого кільця.',
           connectingOverlay: 'Підключаємо камеру...',
           coveredTitle: 'Камера закрита або надто темно',
           coveredBody: 'Відкрийте обʼєктив і увімкніть світло — сканування продовжиться само',
           lensBlocked: 'Обʼєктив закрито',
-          calibrating: 'Налаштування камери...',
+          calibrating: 'Налаштування 3D...',
           turnLabel: 'Поворот',
-          gaugeLeft: '← Ліворуч',
+          gaugeLeft: '← Ліворуч 20°',
           gaugeCenter: 'Прямо',
-          gaugeRight: 'Праворуч →',
-          autoCaptureNote: 'Знімок робиться сам під час повороту голови',
+          gaugeRight: '20° Праворуч →',
+          autoCaptureNote: 'Знімок спрацює сам, щойно кільце стане зеленим',
           cancelBtn: 'Скасувати',
           analyzingTitle: 'Хвилинку, перевіряємо...',
           analyzingSub: 'Камера вже вимкнена. ШІ звіряє 3D-обʼєм обличчя та визначає вік.',
@@ -1392,14 +1433,14 @@
           volumeRow: 'Перевірка обʼєму',
           savedRow: 'Збережені фото',
           savedZero: '0 файлів · 0 Б',
-          monthlyNote: 'Повторна перевірка доступна 1 раз на місяць',
+          monthlyNote: 'Повторна перевірка доступна 1 раз на 1 день (24 години)',
           closeBtn: 'Закрити',
           retryBtn: 'Спробувати знову',
           closedKicker: 'Перевірку завершено',
           closedTitle: 'Готово, додаток можна закрити',
           closedSub: 'Вік підтверджено. Усі знімки видалено з оперативної памʼяті.',
-          alreadyTitle: 'Перевірка цього місяця вже пройдена',
-          alreadySub: 'Повторне проходження доступне 1 раз на місяць або за новим посиланням.',
+          alreadyTitle: 'Сьогодні перевірку вже пройдено',
+          alreadySub: 'Повторне проходження доступне через 1 день (24 години) або за новим посиланням.',
           nextDatePrefix: 'Наступна перевірка можлива',
           closedPrivacy: 'Фото та 3D-геометрія не зберігаються',
           closeHint: 'Ви можете безпечно закрити це вікно в Telegram.',
@@ -1409,12 +1450,13 @@
           errNotFound: 'Камеру не знайдено на пристрої.',
           errSensor: 'Не вдалося запустити 3D-датчик. Оновіть сторінку.',
           errGenericCam: 'Помилка підключення камери.',
-          errTimeout: 'Сервер не відповів вчасно. Повторіть спробу.',
+          errTimeout: 'Сервер не відповів вчасно (55 сек). Повторіть спробу.',
           errServer: 'Не вдалося зʼєднатися із сервером перевірки.',
         },
         es: {
           pageTitle: 'Qveris — Verificación de edad 3D',
           restart: 'Reiniciar',
+          checkingStatus: 'Comprobando estado...',
           steps: {
             consent: 'Paso 1 de 4 · Preparación',
             faq: 'Paso 2 de 4 · Preguntas',
@@ -1442,12 +1484,12 @@
               a: 'Sí. Los fotogramas permanecen en memoria temporal solo unos segundos y se borran al instante.',
             },
             {
-              q: '¿Por qué debo girar la cabeza a izquierda y derecha?',
+              q: '¿Por qué debo girar claramente la cabeza?',
               a: 'Así confirmamos que hay una persona real en 3D y no una foto en pantalla o papel.',
             },
             {
               q: '¿Tengo que pulsar algún botón durante la captura?',
-              a: 'No, todo es automático: mira de frente y luego gira suavemente a izquierda y derecha.',
+              a: 'No, todo es automático: mira de frente y gira bien a izquierda y derecha hasta que el aro sea verde.',
             },
           ],
           autoOffNote: 'La cámara se apaga automáticamente tras el tercer ángulo',
@@ -1455,11 +1497,11 @@
           startScanBtn: 'Iniciar escaneo',
           poses: {
             center: { title: 'Mira directo a la cámara', short: 'Centro' },
-            left: { title: 'Gira suavemente a la izquierda', short: 'Izquierda' },
-            right: { title: 'Gira suavemente a la derecha', short: 'Derecha' },
+            left: { title: 'Gira bien a la izquierda', short: 'Izquierda' },
+            right: { title: 'Gira bien a la derecha', short: 'Derecha' },
           },
           hints: {
-            connecting: 'Encendiendo cámara...',
+            connecting: 'Encendiendo cámara y sensor 3D...',
             centerFace: 'Centra tu rostro dentro del óvalo',
             moveCloser: 'Acércate un poco más a la cámara',
             moveBack: 'Aléjate un poco de la cámara',
@@ -1467,22 +1509,28 @@
             holdStill: 'Perfecto, mantén un instante...',
             lookStraight: 'Mira directo a la cámara',
             leftCaptured: 'Bien, ángulo izquierdo capturado',
-            turnLeft: 'Gira un poco la cabeza a la izquierda',
+            turnLeft: 'Gira bien la cabeza a la izquierda (~20°)',
+            turnMoreLeft: 'Gira un poco más a la izquierda',
             turnCenter: 'Vuelve un poco hacia el centro',
             rightCaptured: 'Bien, ángulo derecho capturado',
-            turnRight: 'Gira un poco la cabeza a la derecha',
+            turnRight: 'Gira bien la cabeza a la derecha (~20°)',
+            turnMoreRight: 'Gira un poco más a la derecha',
             covered: 'Descubre la lente y añade luz frontal',
           },
+          scannerTip:
+            'Consejo: mantén el teléfono a la altura de los ojos y gira suave (~20°) para evitar tirones.',
+          lowFpsTip:
+            'El sensor va algo lento — añade luz frontal, muévete con calma y espera el aro verde.',
           connectingOverlay: 'Conectando cámara...',
           coveredTitle: 'Cámara tapada o muy oscuro',
           coveredBody: 'Descubre la lente e ilumina tu rostro — el escaneo continuará solo',
           lensBlocked: 'Lente tapada',
-          calibrating: 'Calibrando...',
+          calibrating: 'Calibrando 3D...',
           turnLabel: 'Giro',
-          gaugeLeft: '← Izq.',
+          gaugeLeft: '← Izq. 20°',
           gaugeCenter: 'Centro',
-          gaugeRight: 'Der. →',
-          autoCaptureNote: 'Las capturas se toman solas al girar la cabeza',
+          gaugeRight: '20° Der. →',
+          autoCaptureNote: 'Captura automática cuando el aro se ponga verde',
           cancelBtn: 'Cancelar',
           analyzingTitle: 'Un momento, verificando...',
           analyzingSub: 'La cámara ya está apagada. La IA comprueba el volumen 3D y estima tu edad.',
@@ -1503,14 +1551,14 @@
           volumeRow: 'Análisis 3D',
           savedRow: 'Fotos guardadas',
           savedZero: '0 archivos · 0 B',
-          monthlyNote: 'La verificación está limitada a una vez al mes',
+          monthlyNote: 'La verificación está limitada a 1 vez cada 1 día (24 horas)',
           closeBtn: 'Cerrar',
           retryBtn: 'Intentar de nuevo',
           closedKicker: 'Verificación completada',
           closedTitle: 'Listo, ya puedes cerrar la app',
           closedSub: 'Edad verificada e imágenes eliminadas de la memoria temporal.',
-          alreadyTitle: 'Ya verificado este mes',
-          alreadySub: 'Puedes repetir la verificación una vez al mes o con un nuevo enlace.',
+          alreadyTitle: 'Ya verificado hoy',
+          alreadySub: 'Puedes repetir la verificación cada 1 día (24 horas) o con un nuevo enlace.',
           nextDatePrefix: 'Próxima verificación',
           closedPrivacy: 'Sin guardar fotos ni biometría',
           closeHint: 'Ya puedes cerrar esta ventana en Telegram.',
@@ -1520,12 +1568,13 @@
           errNotFound: 'No se detectó ninguna cámara.',
           errSensor: 'No se pudo iniciar el sensor 3D. Recarga la página.',
           errGenericCam: 'No se pudo abrir la cámara.',
-          errTimeout: 'El servidor tardó demasiado en responder.',
+          errTimeout: 'El servidor tardó demasiado en responder (55 s).',
           errServer: 'Error de conexión con el servidor de verificación.',
         },
         de: {
           pageTitle: 'Qveris — 3D-Altersprüfung',
           restart: 'Neu starten',
+          checkingStatus: 'Status wird geprüft...',
           steps: {
             consent: 'Schritt 1 von 4 · Vorbereitung',
             faq: 'Schritt 2 von 4 · Fragen',
@@ -1553,12 +1602,12 @@
               a: 'Ja. Die Aufnahmen bleiben nur wenige Sekunden im Arbeitsspeicher und werden sofort gelöscht.',
             },
             {
-              q: 'Warum muss ich den Kopf nach links und rechts drehen?',
+              q: 'Warum muss ich den Kopf deutlich drehen?',
               a: 'So erkennt das System eine echte 3D-Person statt eines Fotos oder Bildschirms.',
             },
             {
               q: 'Muss ich einen Auslöser drücken?',
-              a: 'Nein, alles läuft automatisch: kurz geradeaus schauen, dann sanft links und rechts drehen.',
+              a: 'Nein, alles läuft automatisch: kurz geradeaus schauen, dann deutlich links und rechts drehen.',
             },
           ],
           autoOffNote: 'Die Kamera schaltet sich nach dem dritten Winkel automatisch aus',
@@ -1566,34 +1615,40 @@
           startScanBtn: 'Prüfung starten',
           poses: {
             center: { title: 'Schau gerade in die Kamera', short: 'Mitte' },
-            left: { title: 'Kopf leicht nach links drehen', short: 'Links' },
-            right: { title: 'Kopf leicht nach rechts drehen', short: 'Rechts' },
+            left: { title: 'Kopf deutlich nach links drehen', short: 'Links' },
+            right: { title: 'Kopf deutlich nach rechts drehen', short: 'Rechts' },
           },
           hints: {
-            connecting: 'Kamera wird gestartet...',
+            connecting: 'Kamera & 3D-Sensor starten...',
             centerFace: 'Gesicht mittig im Oval platzieren',
             moveCloser: 'Etwas näher an die Kamera kommen',
             moveBack: 'Etwas weiter zurücktreten',
-            keepInOval: 'Gesicht innerhalb des Ovals halten',
+            keepInOval: 'Gesicht ruhig innerhalb des Ovals halten',
             holdStill: 'Sehr gut, kurz ruhig halten...',
             lookStraight: 'Gerade in die Kamera schauen',
             leftCaptured: 'Perfekt, linker Winkel erfasst',
-            turnLeft: 'Kopf sanft etwas nach links drehen',
+            turnLeft: 'Kopf deutlich nach links drehen (~20°)',
+            turnMoreLeft: 'Noch etwas weiter nach links drehen',
             turnCenter: 'Etwas zurück zur Mitte drehen',
             rightCaptured: 'Perfekt, rechter Winkel erfasst',
-            turnRight: 'Kopf sanft etwas nach rechts drehen',
+            turnRight: 'Kopf deutlich nach rechts drehen (~20°)',
+            turnMoreRight: 'Noch etwas weiter nach rechts drehen',
             covered: 'Linse freigeben und für Frontlicht sorgen',
           },
+          scannerTip:
+            'Tipp: Halte das Gerät auf Augenhöhe und drehe den Kopf gleichmäßig (~20°).',
+          lowFpsTip:
+            'Erkennung läuft etwas langsamer — für gutes Frontlicht sorgen und kurz stillhalten.',
           connectingOverlay: 'Kamera wird verbunden...',
           coveredTitle: 'Kamera verdeckt oder zu dunkel',
           coveredBody: 'Linse freimachen und Licht einschalten — es geht automatisch weiter',
           lensBlocked: 'Linse verdeckt',
-          calibrating: 'Kalibrierung...',
+          calibrating: '3D-Kalibrierung...',
           turnLabel: 'Drehung',
-          gaugeLeft: '← Links',
+          gaugeLeft: '← Links 20°',
           gaugeCenter: 'Mitte',
-          gaugeRight: 'Rechts →',
-          autoCaptureNote: 'Aufnahme erfolgt automatisch bei leichter Kopfdrehung',
+          gaugeRight: '20° Rechts →',
+          autoCaptureNote: 'Aufnahme erfolgt automatisch, sobald der Ring grün wird',
           cancelBtn: 'Abbrechen',
           analyzingTitle: 'Einen Moment, wird geprüft...',
           analyzingSub: 'Kamera ist bereits aus. KI prüft 3D-Tiefe und schätzt das Alter.',
@@ -1614,14 +1669,14 @@
           volumeRow: 'Tiefenprüfung',
           savedRow: 'Gespeicherte Fotos',
           savedZero: '0 Dateien · 0 B',
-          monthlyNote: 'Prüfung ist auf einmal pro Monat begrenzt',
+          monthlyNote: 'Prüfung ist auf einmal pro 1 Tag (24 Stunden) begrenzt',
           closeBtn: 'Schließen',
           retryBtn: 'Erneut versuchen',
           closedKicker: 'Prüfung abgeschlossen',
           closedTitle: 'Fertig — du kannst die App schließen',
           closedSub: 'Altersprüfung abgeschlossen und Aufnahmen aus dem Speicher gelöscht.',
-          alreadyTitle: 'Diesen Monat bereits geprüft',
-          alreadySub: 'Eine erneute Prüfung ist einmal pro Monat oder über einen neuen Link möglich.',
+          alreadyTitle: 'Heute bereits geprüft',
+          alreadySub: 'Eine erneute Prüfung ist alle 1 Tag (24 Stunden) oder über einen neuen Link möglich.',
           nextDatePrefix: 'Nächste Prüfung möglich',
           closedPrivacy: 'Keine Fotos oder Biometrie gespeichert',
           closeHint: 'Du kannst dieses Telegram-Fenster jetzt sicher schließen.',
@@ -1631,12 +1686,13 @@
           errNotFound: 'Keine Kamera gefunden.',
           errSensor: '3D-Sensor konnte nicht geladen werden.',
           errGenericCam: 'Kamera konnte nicht geöffnet werden.',
-          errTimeout: 'Zeitüberschreitung beim Prüfserver.',
+          errTimeout: 'Zeitüberschreitung beim Prüfserver (55 s).',
           errServer: 'Verbindungsfehler zum Prüfserver.',
         },
         fr: {
           pageTitle: 'Qveris — Vérification d’âge 3D',
           restart: 'Recommencer',
+          checkingStatus: 'Vérification du statut...',
           steps: {
             consent: 'Étape 1 sur 4 · Préparation',
             faq: 'Étape 2 sur 4 · Questions',
@@ -1664,12 +1720,12 @@
               a: 'Oui. Les images restent en mémoire vive quelques secondes puis sont effacées immédiatement.',
             },
             {
-              q: 'Pourquoi tourner la tête à gauche et à droite ?',
+              q: 'Pourquoi bien tourner la tête à gauche et à droite ?',
               a: 'Cela prouve qu’une vraie personne en 3D est devant l’objectif, et non une photo ou un écran.',
             },
             {
               q: 'Faut-il appuyer sur un bouton pendant la capture ?',
-              a: 'Non, tout est automatique : regardez droit devant, puis tournez doucement à gauche et à droite.',
+              a: 'Non, tout est automatique : regardez droit, puis tournez nettement à gauche et à droite.',
             },
           ],
           autoOffNote: 'La caméra s’éteint automatiquement après le troisième angle',
@@ -1677,11 +1733,11 @@
           startScanBtn: 'Lancer le scan',
           poses: {
             center: { title: 'Regardez droit vers la caméra', short: 'Face' },
-            left: { title: 'Tournez doucement à gauche', short: 'Gauche' },
-            right: { title: 'Tournez doucement à droite', short: 'Droite' },
+            left: { title: 'Tournez nettement à gauche', short: 'Gauche' },
+            right: { title: 'Tournez nettement à droite', short: 'Droite' },
           },
           hints: {
-            connecting: 'Activation de la caméra...',
+            connecting: 'Activation de la caméra et du capteur 3D...',
             centerFace: 'Placez votre visage au centre de l’ovale',
             moveCloser: 'Approchez-vous un peu de la caméra',
             moveBack: 'Éloignez-vous légèrement de la caméra',
@@ -1689,22 +1745,28 @@
             holdStill: 'Parfait, ne bougez plus un instant...',
             lookStraight: 'Regardez droit vers la caméra',
             leftCaptured: 'Parfait, angle gauche capturé',
-            turnLeft: 'Tournez légèrement la tête à gauche',
+            turnLeft: 'Tournez nettement la tête à gauche (~20°)',
+            turnMoreLeft: 'Tournez encore un peu plus à gauche',
             turnCenter: 'Revenez un peu vers le centre',
             rightCaptured: 'Parfait, angle droit capturé',
-            turnRight: 'Tournez légèrement la tête à droite',
+            turnRight: 'Tournez nettement la tête à droite (~20°)',
+            turnMoreRight: 'Tournez encore un peu plus à droite',
             covered: 'Dégagez l’objectif et éclairez votre visage',
           },
+          scannerTip:
+            'Astuce : gardez le téléphone à hauteur des yeux et tournez la tête doucement (~20°).',
+          lowFpsTip:
+            'Suivi un peu lent — ajoutez de la lumière de face et patientez jusqu’à l’anneau vert.',
           connectingOverlay: 'Connexion caméra...',
           coveredTitle: 'Caméra obstruée ou trop sombre',
           coveredBody: 'Dégagez l’objectif et ajoutez de la lumière — la capture reprendra seule',
           lensBlocked: 'Objectif obstrué',
-          calibrating: 'Calibrage...',
+          calibrating: 'Calibrage 3D...',
           turnLabel: 'Angle',
-          gaugeLeft: '← Gauche',
+          gaugeLeft: '← Gauche 20°',
           gaugeCenter: 'Face',
-          gaugeRight: 'Droite →',
-          autoCaptureNote: 'Capture automatique lorsque vous tournez la tête',
+          gaugeRight: '20° Droite →',
+          autoCaptureNote: 'Capture automatique dès que l’anneau devient vert',
           cancelBtn: 'Annuler',
           analyzingTitle: 'Un instant, vérification...',
           analyzingSub: 'La caméra est déjà coupée. L’IA vérifie le relief 3D et estime l’âge.',
@@ -1725,14 +1787,14 @@
           volumeRow: 'Analyse 3D',
           savedRow: 'Photos enregistrées',
           savedZero: '0 fichiers · 0 o',
-          monthlyNote: 'La vérification est limitée à une fois par mois',
+          monthlyNote: 'Vérification limitée à 1 fois par 1 jour (24 heures)',
           closeBtn: 'Fermer',
           retryBtn: 'Réessayer',
           closedKicker: 'Vérification terminée',
           closedTitle: 'C’est prêt — vous pouvez fermer l’app',
           closedSub: 'Vérification terminée et images effacées de la mémoire.',
-          alreadyTitle: 'Déjà vérifié ce mois-ci',
-          alreadySub: 'Une nouvelle vérification est possible une fois par mois ou via un nouveau lien.',
+          alreadyTitle: 'Déjà vérifié aujourd’hui',
+          alreadySub: 'Une nouvelle vérification est possible toutes les 1 jour (24 heures) ou via un nouveau lien.',
           nextDatePrefix: 'Prochaine vérification',
           closedPrivacy: 'Aucune photo ni biométrie conservée',
           closeHint: 'Vous pouvez fermer cette fenêtre Telegram en toute sécurité.',
@@ -1742,8 +1804,480 @@
           errNotFound: 'Aucune caméra détectée.',
           errSensor: 'Impossible de charger le capteur 3D.',
           errGenericCam: 'Impossible d’ouvrir la caméra.',
-          errTimeout: 'Délai d’attente dépassé.',
+          errTimeout: 'Délai d’attente dépassé (55 s).',
           errServer: 'Erreur de connexion au serveur.',
+        },
+        it: {
+          pageTitle: 'Qveris — Verifica età 3D privata',
+          restart: 'Ricomincia',
+          checkingStatus: 'Verifica dello stato...',
+          steps: {
+            consent: 'Passo 1 di 4 · Preparazione',
+            faq: 'Passo 2 di 4 · Domande',
+            scanner: 'Passo 3 di 4 · Scanner 3D',
+            analyzing: 'Passo 4 di 4 · Analisi',
+            result: 'Fatto',
+            closed: 'Chiuso',
+            error: 'Errore fotocamera',
+          },
+          consentTitle: 'Verifica dell’età',
+          consentSub:
+            'Seleziona le tre caselle qui sotto. La fotocamera stimerà la tua età con una scansione 3D senza salvare foto.',
+          checks: [
+            'Niente occhiali scuri, mascherine o oggetti sul viso',
+            'Il viso è ben illuminato frontalmente senza controluce forte',
+            'Accetto una rapida analisi 3D senza salvataggio delle foto',
+          ],
+          privacyNote: 'Le immagini vengono eliminate subito dopo la verifica',
+          nextBtn: 'Continua',
+          faqKicker: 'Passo 2 di 4 · Domande frequenti',
+          faqTitle: 'Prima di avviare la fotocamera',
+          faqs: [
+            {
+              q: 'Le mie foto non vengono davvero salvate da nessuna parte?',
+              a: 'Sì. I fotogrammi restano in memoria temporanea solo pochi secondi e vengono cancellati subito.',
+            },
+            {
+              q: 'Perché devo girare bene la testa a sinistra e a destra?',
+              a: 'Conferma che davanti all’obiettivo ci sia una persona reale in 3D e non una foto o uno schermo.',
+            },
+            {
+              q: 'Devo premere qualche pulsante durante la scansione?',
+              a: 'No, è tutto automatico: guarda dritto, poi gira bene la testa a sinistra e a destra fino all’anello verde.',
+            },
+          ],
+          autoOffNote: 'La fotocamera si spegne automaticamente dopo il terzo angolo',
+          backBtn: 'Indietro',
+          startScanBtn: 'Avvia scansione',
+          poses: {
+            center: { title: 'Guarda dritto in camera', short: 'Centro' },
+            left: { title: 'Gira bene la testa a sinistra', short: 'Sinistra' },
+            right: { title: 'Gira bene la testa a destra', short: 'Destra' },
+          },
+          hints: {
+            connecting: 'Avvio fotocamera e sensore 3D...',
+            centerFace: 'Centra il viso dentro l’ovale',
+            moveCloser: 'Avvicinati leggermente alla fotocamera',
+            moveBack: 'Allontanati leggermente dalla fotocamera',
+            keepInOval: 'Tieni il viso fermo dentro l’ovale',
+            holdStill: 'Ottimo, resta fermo un attimo...',
+            lookStraight: 'Guarda dritto nella fotocamera',
+            leftCaptured: 'Perfetto, angolo sinistro acquisito',
+            turnLeft: 'Gira chiaramente la testa a sinistra (~20°)',
+            turnMoreLeft: 'Gira ancora un po’ verso sinistra',
+            turnCenter: 'Torna leggermente verso il centro',
+            rightCaptured: 'Perfetto, angolo destro acquisito',
+            turnRight: 'Gira chiaramente la testa a destra (~20°)',
+            turnMoreRight: 'Gira ancora un po’ verso destra',
+            covered: 'Scopri l’obiettivo e aggiungi luce frontale',
+          },
+          scannerTip:
+            'Consiglio: tieni il telefono all’altezza degli occhi e gira la testa con calma (~20°).',
+          lowFpsTip:
+            'Sensore leggermente lento — aumenta la luce frontale, muoviti piano e attendi l’anello verde.',
+          connectingOverlay: 'Connessione fotocamera...',
+          coveredTitle: 'Fotocamera coperta o troppo buio',
+          coveredBody: 'Scopri l’obiettivo e illumina il viso — la scansione riprenderà da sola',
+          lensBlocked: 'Obiettivo coperto',
+          calibrating: 'Calibrazione 3D...',
+          turnLabel: 'Rotazione',
+          gaugeLeft: '← Sin. 20°',
+          gaugeCenter: 'Centro',
+          gaugeRight: '20° Des. →',
+          autoCaptureNote: 'Scatto automatico appena l’anello diventa verde',
+          cancelBtn: 'Annulla',
+          analyzingTitle: 'Un attimo, verifica in corso...',
+          analyzingSub: 'La fotocamera è già spenta. L’IA controlla la profondità 3D e stima l’età.',
+          analyzingFooter: 'Nessuna foto salvata · memoria pulita automaticamente',
+          resultKicker: 'Fatto · Risultato',
+          adultLabel: 'Maggiorenne (18+)',
+          minorLabel: 'Minore di 18 anni',
+          coveredLabel: 'Fotocamera coperta o nessun volto',
+          rejectedLabel: 'Verifica 3D non superata',
+          ageHeading: 'Età stimata dall’IA',
+          yearsUnit: 'anni',
+          rangePrefix: 'intervallo',
+          noFaceNote: 'Nessun volto rilevato',
+          noLivenessAgeNote: 'Non disponibile senza verifica 3D',
+          livenessHeading: 'Autenticità 3D',
+          liveShort: 'persona reale',
+          rejectedShort: 'rifiutato',
+          volumeRow: 'Controllo 3D',
+          savedRow: 'Foto salvate',
+          savedZero: '0 file · 0 B',
+          monthlyNote: 'La verifica è consentita 1 volta ogni 1 giorno (24 ore)',
+          closeBtn: 'Chiudi',
+          retryBtn: 'Riprova',
+          closedKicker: 'Verifica completata',
+          closedTitle: 'Tutto pronto — puoi chiudere l’app',
+          closedSub: 'Età verificata e fotogrammi eliminati dalla memoria temporanea.',
+          alreadyTitle: 'Già verificato oggi',
+          alreadySub: 'Una nuova verifica è disponibile ogni 1 giorno (24 ore) o tramite un nuovo link.',
+          nextDatePrefix: 'Prossima verifica',
+          closedPrivacy: 'Nessuna foto o dato biometrico salvato',
+          closeHint: 'Puoi chiudere questa finestra di Telegram in sicurezza.',
+          errCameraTitle: 'Impossibile completare la verifica',
+          errNoCamera: 'Accesso fotocamera non supportato (richiede HTTPS).',
+          errDenied: 'Permesso fotocamera negato. Abilitalo e riprova.',
+          errNotFound: 'Nessuna fotocamera rilevata.',
+          errSensor: 'Impossibile avviare il sensore 3D. Ricarica la pagina.',
+          errGenericCam: 'Impossibile aprire la fotocamera.',
+          errTimeout: 'Timeout del server di verifica (55s).',
+          errServer: 'Errore di connessione con il server di verifica.',
+        },
+        pt: {
+          pageTitle: 'Qveris — Verificação de idade 3D',
+          restart: 'Recomeçar',
+          checkingStatus: 'Verificando status...',
+          steps: {
+            consent: 'Passo 1 de 4 · Preparação',
+            faq: 'Passo 2 de 4 · Dúvidas',
+            scanner: 'Passo 3 de 4 · Scanner 3D',
+            analyzing: 'Passo 4 de 4 · Análise',
+            result: 'Pronto',
+            closed: 'Fechado',
+            error: 'Erro de câmera',
+          },
+          consentTitle: 'Verificação de idade',
+          consentSub:
+            'Marque os três itens abaixo. A câmera estimará sua idade por escaneamento 3D sem salvar fotos.',
+          checks: [
+            'Sem óculos escuros, máscara ou objetos cobrindo o rosto',
+            'Rosto bem iluminado de frente, sem contraluz forte',
+            'Concordo com a análise 3D rápida sem armazenamento de fotos',
+          ],
+          privacyNote: 'As imagens são apagadas logo após a verificação',
+          nextBtn: 'Continuar',
+          faqKicker: 'Passo 2 de 4 · Perguntas frequentes',
+          faqTitle: 'Antes de abrir a câmera',
+          faqs: [
+            {
+              q: 'Minhas fotos realmente não ficam salvas em lugar nenhum?',
+              a: 'Sim. Os quadros ficam na memória temporária por alguns segundos e são apagados imediatamente.',
+            },
+            {
+              q: 'Por que preciso girar bem a cabeça para os lados?',
+              a: 'Isso confirma uma pessoa real em 3D diante da lente, e não uma foto ou tela.',
+            },
+            {
+              q: 'Preciso apertar algum botão durante a captura?',
+              a: 'Não, tudo é automático: olhe de frente e gire bem para a esquerda e direita até o anel ficar verde.',
+            },
+          ],
+          autoOffNote: 'A câmera desliga automaticamente após o terceiro ângulo',
+          backBtn: 'Voltar',
+          startScanBtn: 'Iniciar scanner',
+          poses: {
+            center: { title: 'Olhe direto para a câmera', short: 'Centro' },
+            left: { title: 'Gire bem a cabeça à esquerda', short: 'Esquerda' },
+            right: { title: 'Gire bem a cabeça à direita', short: 'Direita' },
+          },
+          hints: {
+            connecting: 'Iniciando câmera e sensor 3D...',
+            centerFace: 'Centralize o rosto dentro do oval',
+            moveCloser: 'Aproxime-se um pouco da câmera',
+            moveBack: 'Afaste-se um pouco da câmera',
+            keepInOval: 'Mantenha o rosto firme dentro do oval',
+            holdStill: 'Ótimo, segure firme por um instante...',
+            lookStraight: 'Olhe direto para a câmera',
+            leftCaptured: 'Ótimo, ângulo esquerdo capturado',
+            turnLeft: 'Gire bem a cabeça para a esquerda (~20°)',
+            turnMoreLeft: 'Gire um pouco mais para a esquerda',
+            turnCenter: 'Volte um pouco para o centro',
+            rightCaptured: 'Ótimo, ângulo direito capturado',
+            turnRight: 'Gire bem a cabeça para a direita (~20°)',
+            turnMoreRight: 'Gire um pouco mais para a direita',
+            covered: 'Destampe a lente e adicione luz frontal',
+          },
+          scannerTip:
+            'Dica: segure o celular na altura dos olhos e gire a cabeça suavemente (~20°).',
+          lowFpsTip:
+            'Rastreamento um pouco lento — melhore a luz frontal, mova-se devagar e aguarde o anel verde.',
+          connectingOverlay: 'Conectando câmera...',
+          coveredTitle: 'Câmera coberta ou muito escuro',
+          coveredBody: 'Destampe a lente e ilumine o rosto — o escaneamento continuará sozinho',
+          lensBlocked: 'Lente bloqueada',
+          calibrating: 'Calibrando 3D...',
+          turnLabel: 'Giro',
+          gaugeLeft: '← Esq. 20°',
+          gaugeCenter: 'Centro',
+          gaugeRight: '20° Dir. →',
+          autoCaptureNote: 'Captura automática assim que o anel ficar verde',
+          cancelBtn: 'Cancelar',
+          analyzingTitle: 'Um momento, verificando...',
+          analyzingSub: 'A câmera já está desligada. A IA verifica a profundidade 3D e estima a idade.',
+          analyzingFooter: 'Nenhuma foto salva · memória limpa automaticamente',
+          resultKicker: 'Pronto · Resultado',
+          adultLabel: 'Maior de idade (18+)',
+          minorLabel: 'Menor de 18 anos',
+          coveredLabel: 'Câmera coberta ou sem rosto',
+          rejectedLabel: 'Falha na verificação 3D',
+          ageHeading: 'Idade estimada pela IA',
+          yearsUnit: 'anos',
+          rangePrefix: 'faixa',
+          noFaceNote: 'Nenhum rosto detectado',
+          noLivenessAgeNote: 'Indisponível sem prova 3D',
+          livenessHeading: 'Autenticidade 3D',
+          liveShort: 'pessoa real',
+          rejectedShort: 'rejeitado',
+          volumeRow: 'Análise 3D',
+          savedRow: 'Fotos salvas',
+          savedZero: '0 arquivos · 0 B',
+          monthlyNote: 'A verificação é limitada a 1 vez por 1 dia (24 horas)',
+          closeBtn: 'Fechar',
+          retryBtn: 'Tentar novamente',
+          closedKicker: 'Verificação concluída',
+          closedTitle: 'Pronto — você já pode fechar o app',
+          closedSub: 'Idade verificada e todas as imagens removidas da memória.',
+          alreadyTitle: 'Já verificado hoje',
+          alreadySub: 'Nova verificação disponível a cada 1 dia (24 horas) ou por um novo link.',
+          nextDatePrefix: 'Próxima verificação',
+          closedPrivacy: 'Nenhuma foto ou biometria armazenada',
+          closeHint: 'Você pode fechar esta janela do Telegram com segurança.',
+          errCameraTitle: 'Não foi possível concluir',
+          errNoCamera: 'Acesso à câmera indisponível (requer HTTPS).',
+          errDenied: 'Permissão de câmera negada. Autorize e tente novamente.',
+          errNotFound: 'Nenhuma câmera encontrada.',
+          errSensor: 'Não foi possível iniciar o sensor 3D. Recarregue a página.',
+          errGenericCam: 'Não foi possível abrir a câmera.',
+          errTimeout: 'Tempo limite do servidor excedido (55s).',
+          errServer: 'Erro de conexão com o servidor de verificação.',
+        },
+        tr: {
+          pageTitle: 'Qveris — Gizli 3D Yaş Doğrulama',
+          restart: 'Baştan başla',
+          checkingStatus: 'Durum kontrol ediliyor...',
+          steps: {
+            consent: 'Adım 1 / 4 · Hazırlık',
+            faq: 'Adım 2 / 4 · Sorular',
+            scanner: 'Adım 3 / 4 · 3D Tarayıcı',
+            analyzing: 'Adım 4 / 4 · İnceleme',
+            result: 'Tamamlandı',
+            closed: 'Kapatıldı',
+            error: 'Kamera hatası',
+          },
+          consentTitle: 'Yaş doğrulama',
+          consentSub:
+            'Aşağıdaki üç maddeyi işaretleyin. Kamera, fotoğraf kaydetmeden hızlı 3D taramayla yaşınızı tahmin edecektir.',
+          checks: [
+            'Yüzümde koyu gözlük, maske veya engel yok',
+            'Yüzüm önden dengeli aydınlatılmış, arkada güçlü ışık yok',
+            'Fotoğraf saklanmadan hızlı 3D analizi kabul ediyorum',
+          ],
+          privacyNote: 'Görüntüler doğrulamadan hemen sonra silinir',
+          nextBtn: 'Devam et',
+          faqKicker: 'Adım 2 / 4 · Sık sorulanlar',
+          faqTitle: 'Kamerayı açmadan önce',
+          faqs: [
+            {
+              q: 'Fotoğraflarım gerçekten hiçbir yere kaydedilmiyor mu?',
+              a: 'Evet. Kareler geçici bellekte yalnızca birkaç saniye kalır ve hemen silinir.',
+            },
+            {
+              q: 'Neden başımı belirgin şekilde sağa ve sola çevirmeliyim?',
+              a: 'Kameranın önünde fotoğraf veya ekran değil, gerçek bir 3D kişi olduğunu doğrular.',
+            },
+            {
+              q: 'Çekim sırasında bir tuşa basmam gerekiyor mu?',
+              a: 'Hayır, her şey otomatik: düz bakın, sonra halka yeşil olana dek başınızı sola ve sağa çevirin.',
+            },
+          ],
+          autoOffNote: 'Üçüncü açıdan sonra kamera otomatik olarak kapanır',
+          backBtn: 'Geri',
+          startScanBtn: 'Taramayı başlat',
+          poses: {
+            center: { title: 'Kameraya düz bakın', short: 'Orta' },
+            left: { title: 'Başınızı belirgin şekilde sola çevirin', short: 'Sol' },
+            right: { title: 'Başınızı belirgin şekilde sağa çevirin', short: 'Sağ' },
+          },
+          hints: {
+            connecting: 'Kamera ve 3D sensör başlatılıyor...',
+            centerFace: 'Yüzünüzü ovalin ortasına yerleştirin',
+            moveCloser: 'Kameraya biraz yaklaşın',
+            moveBack: 'Kameradan biraz uzaklaşın',
+            keepInOval: 'Yüzünüzü ovalin içinde sabit tutun',
+            holdStill: 'Harika, bir an sabit kalın...',
+            lookStraight: 'Kameraya düz bakın',
+            leftCaptured: 'Harika, sol açı yakalandı',
+            turnLeft: 'Başınızı belirgin şekilde sola çevirin (~20°)',
+            turnMoreLeft: 'Biraz daha sola çevirin',
+            turnCenter: 'Biraz merkeze doğru dönün',
+            rightCaptured: 'Harika, sağ açı yakalandı',
+            turnRight: 'Başınızı belirgin şekilde sağa çevirin (~20°)',
+            turnMoreRight: 'Biraz daha sağa çevirin',
+            covered: 'Lensi açın ve önden ışık ekleyin',
+          },
+          scannerTip:
+            'İpucu: Telefonu göz hizasında tutun ve başınızı akıcı biçimde (~20°) çevirin.',
+          lowFpsTip:
+            'Sensör biraz yavaş çalışıyor — ön ışığı artırın, yavaş hareket edin ve yeşil halkayı bekleyin.',
+          connectingOverlay: 'Kamera bağlanıyor...',
+          coveredTitle: 'Kamera kapalı veya çok karanlık',
+          coveredBody: 'Lensi açın ve yüzünüzü aydınlatın — tarama otomatik devam eder',
+          lensBlocked: 'Lens kapalı',
+          calibrating: '3D kalibre ediliyor...',
+          turnLabel: 'Açı',
+          gaugeLeft: '← Sol 20°',
+          gaugeCenter: 'Orta',
+          gaugeRight: '20° Sağ →',
+          autoCaptureNote: 'Halka yeşile dönünce otomatik çekilir',
+          cancelBtn: 'İptal',
+          analyzingTitle: 'Bir saniye, doğrulanıyor...',
+          analyzingSub: 'Kamera kapandı. Yapay zeka 3D derinliği kontrol ediyor ve yaşı tahmin ediyor.',
+          analyzingFooter: 'Fotoğraf kaydedilmez · bellek otomatik temizlenir',
+          resultKicker: 'Tamamlandı · Sonuç',
+          adultLabel: 'Yetişkin (18+)',
+          minorLabel: '18 yaş altı',
+          coveredLabel: 'Kamera kapalı veya yüz yok',
+          rejectedLabel: '3D doğrulama başarısız',
+          ageHeading: 'YZ yaş tahmini',
+          yearsUnit: 'yaş',
+          rangePrefix: 'aralık',
+          noFaceNote: 'Yüz algılanmadı',
+          noLivenessAgeNote: '3D canlılık olmadan kullanılamaz',
+          livenessHeading: '3D canlılık',
+          liveShort: 'gerçek kişi',
+          rejectedShort: 'reddedildi',
+          volumeRow: 'Derinlik testi',
+          savedRow: 'Kayıtlı fotoğraf',
+          savedZero: '0 dosya · 0 B',
+          monthlyNote: 'Doğrulama 1 günde (24 saatte) 1 kez yapılabilir',
+          closeBtn: 'Kapat',
+          retryBtn: 'Tekrar dene',
+          closedKicker: 'Doğrulama tamamlandı',
+          closedTitle: 'Hazır — uygulamayı kapatabilirsiniz',
+          closedSub: 'Yaş doğrulandı ve tüm kareler geçici bellekten silindi.',
+          alreadyTitle: 'Bugün zaten doğrulandı',
+          alreadySub: 'Yeni tarama 1 gün (24 saat) sonra veya yeni bir bağlantıyla yapılabilir.',
+          nextDatePrefix: 'Sonraki doğrulama',
+          closedPrivacy: 'Fotoğraf veya biyometri saklanmaz',
+          closeHint: 'Bu Telegram penceresini güvenle kapatabilirsiniz.',
+          errCameraTitle: 'Doğrulama tamamlanamadı',
+          errNoCamera: 'Kamera erişimi desteklenmiyor (HTTPS gerekli).',
+          errDenied: 'Kamera izni reddedildi. İzin verip tekrar deneyin.',
+          errNotFound: 'Cihazda kamera bulunamadı.',
+          errSensor: '3D sensör yüklenemedi. Sayfayı yenileyin.',
+          errGenericCam: 'Kamera açılamadı.',
+          errTimeout: 'Sunucu zaman aşımına uğradı (55 sn).',
+          errServer: 'Doğrulama sunucusuna bağlanılamadı.',
+        },
+        kk: {
+          pageTitle: 'Qveris — Жеке 3D жас тексеруі',
+          restart: 'Қайтадан',
+          checkingStatus: 'Мәртебе тексерілуде...',
+          steps: {
+            consent: '1-қадам / 4 · Дайындық',
+            faq: '2-қадам / 4 · Сұрақтар',
+            scanner: '3-қадам / 4 · 3D-сканер',
+            analyzing: '4-қадам / 4 · Тексеру',
+            result: 'Дайын',
+            closed: 'Аяқталды',
+            error: 'Камера қатесі',
+          },
+          consentTitle: 'Жасты тексеру',
+          consentSub:
+            'Төмендегі үш тармақты белгілеңіз. Камера фотосуреттерді сақтамай, 3D бет сканері арқылы жасты анықтайды.',
+          checks: [
+            'Бетімде қара көзілдірік, маска немесе бөгде зат жоқ',
+            'Бетім алдынан жақсы жарықтандырылған, артқы жарық жоқ',
+            'Фотосуреттерді сақтамай, жылдам 3D-талдауға келісемін',
+          ],
+          privacyNote: 'Тексеруден кейін фотолар бірден жойылады',
+          nextBtn: 'Әрі қарай',
+          faqKicker: '2-қадам / 4 · Жиі қойылатын сұрақтар',
+          faqTitle: 'Камераны қосар алдында',
+          faqs: [
+            {
+              q: 'Менің фотоларым шынымен еш жерде сақталмай ма?',
+              a: 'Иә. Кадрлар жедел жадта бірнеше секунд қана өңделіп, бірден толық өшіріледі.',
+            },
+            {
+              q: 'Басты солға және оңға неліктен анық бұру керек?',
+              a: 'Бұл камера алдында экран немесе фото емес, нақты 3D адам тұрғанын дәлелдейді.',
+            },
+            {
+              q: 'Түсіру кезінде батырма басу керек пе?',
+              a: 'Жоқ, бәрі автоматты: тура қарап, шеңбер жасыл болғанша басыңызды солға және оңға бұрыңыз.',
+            },
+          ],
+          autoOffNote: 'Үшінші ракурстан кейін камера автоматты түрде өшеді',
+          backBtn: 'Артқа',
+          startScanBtn: 'Тексеруді бастау',
+          poses: {
+            center: { title: 'Камераға тура қараңыз', short: 'Тура' },
+            left: { title: 'Басыңызды солға анық бұрыңыз', short: 'Солға' },
+            right: { title: 'Басыңызды оңға анық бұрыңыз', short: 'Оңға' },
+          },
+          hints: {
+            connecting: 'Камера мен 3D-датчик қосылуда...',
+            centerFace: 'Бетіңізді сопақ ортасына орналастырыңыз',
+            moveCloser: 'Камераға сәл жақындаңыз',
+            moveBack: 'Камерадан сәл алыстаңыз',
+            keepInOval: 'Бетіңізді сопақ ішінде ұстаңыз',
+            holdStill: 'Өте жақсы, сәл қозғалмай тұрыңыз...',
+            lookStraight: 'Камераға тура қараңыз',
+            leftCaptured: 'Өте жақсы, сол ракурс түсірілді',
+            turnLeft: 'Басыңызды солға анық бұрыңыз (~20°)',
+            turnMoreLeft: 'Тағы сәл солға қарай бұрыңыз',
+            turnCenter: 'Ортаға қарай сәл қайтарыңыз',
+            rightCaptured: 'Өте жақсы, оң ракурс түсірілді',
+            turnRight: 'Басыңызды оңға анық бұрыңыз (~20°)',
+            turnMoreRight: 'Тағы сәл оңға қарай бұрыңыз',
+            covered: 'Объективті ашып, алдынан жарық қосыңыз',
+          },
+          scannerTip:
+            'Кеңес: телефонды көз деңгейінде ұстап, басыңызды баяу бұрыңыз (~20°).',
+          lowFpsTip:
+            'Датчик сәл баяу жұмыс істеуде — алдыңғы жарықты көбейтіп, баяу қимылдаңыз.',
+          connectingOverlay: 'Камера қосылуда...',
+          coveredTitle: 'Камера жабық немесе тым қараңғы',
+          coveredBody: 'Объективті ашып, жарық қосыңыз — сканерлеу өзі жалғасады',
+          lensBlocked: 'Объектив жабық',
+          calibrating: '3D баптау...',
+          turnLabel: 'Бұрылу',
+          gaugeLeft: '← Солға 20°',
+          gaugeCenter: 'Тура',
+          gaugeRight: '20° Оңға →',
+          autoCaptureNote: 'Шеңбер жасыл болғанда кадр өзі түсіріледі',
+          cancelBtn: 'Болдырмау',
+          analyzingTitle: 'Бір сәт, тексерілуде...',
+          analyzingSub: 'Камера өшті. ЖИ беттің 3D көлемін тексеріп, жасты анықтауда.',
+          analyzingFooter: 'Фото сақталмайды · жад автоматты тазаланады',
+          resultKicker: 'Дайын · Тексеру нәтижесі',
+          adultLabel: 'Кәмелетке толған (18+)',
+          minorLabel: '18 жасқа толмаған',
+          coveredLabel: 'Камера жабық немесе бет көрінбейді',
+          rejectedLabel: '3D-тексеруден өтпеді',
+          ageHeading: 'ЖИ бағалаған жас',
+          yearsUnit: 'жас',
+          rangePrefix: 'диапазон',
+          noFaceNote: 'Бет анықталмады',
+          noLivenessAgeNote: '3D-шынайылықсыз бағаланбайды',
+          livenessHeading: '3D-шынайылық',
+          liveShort: 'тірі адам',
+          rejectedShort: 'қабылданбады',
+          volumeRow: 'Көлем тексерісі',
+          savedRow: 'Сақталған фото',
+          savedZero: '0 файл · 0 Б',
+          monthlyNote: 'Қайта тексеру 1 күнде (24 сағатта) 1 рет қолжетімді',
+          closeBtn: 'Жабу',
+          retryBtn: 'Қайталап көру',
+          closedKicker: 'Тексеру аяқталды',
+          closedTitle: 'Дайын — қосымшаны жабуға болады',
+          closedSub: 'Жас расталды, барлық кадрлар жедел жадтан өшірілді.',
+          alreadyTitle: 'Бүгін тексеруден өтіп қойдыңыз',
+          alreadySub: 'Қайта тексеру 1 күннен (24 сағаттан) кейін немесе жаңа сілтеме арқылы ашылады.',
+          nextDatePrefix: 'Келесі тексеру уақыты',
+          closedPrivacy: 'Фото мен биометрия сақталмайды',
+          closeHint: 'Бұл Telegram терезесін қауіпсіз жабуға болады.',
+          errCameraTitle: 'Тексеру аяқталмады',
+          errNoCamera: 'Камераға рұқсат жоқ (HTTPS қажет).',
+          errDenied: 'Камераға рұқсат берілмеді. Рұқсат беріп, қайта көріңіз.',
+          errNotFound: 'Құрылғыда камера табылмады.',
+          errSensor: '3D-датчикті қосу мүмкін болмады. Бетті жаңартыңыз.',
+          errGenericCam: 'Камераны ашу мүмкін болмады.',
+          errTimeout: 'Сервер жауабы тым ұзаққа созылды (55 сек).',
+          errServer: 'Тексеру серверімен байланыс орнату мүмкін болмады.',
         },
       };
 
@@ -1754,7 +2288,7 @@
           if (!item) continue;
           const code = String(item).toLowerCase().split(/[-_]/)[0];
           if (TRANSLATIONS[code]) return code;
-          if (code === 'be' || code === 'kk' || code === 'ky' || code === 'uz') return 'ru';
+          if (code === 'be' || code === 'ky' || code === 'uz' || code === 'tg') return 'ru';
         }
         return 'en';
       }
@@ -1797,7 +2331,7 @@
       // =====================================================================
       const state = {
         locale: detectInitialLocale(),
-        stage: 'consent', // consent | faq | scanner | analyzing | result | closed | error
+        stage: 'loading', // loading | consent | faq | scanner | analyzing | result | closed | error
         checks: [false, false, false],
         result: null,
         errorMsg: '',
@@ -1847,7 +2381,7 @@
             } finally {
               probingGpu = false;
             }
-          } catch (err) {
+          } catch {
             cachedLandmarkerPromise = null;
             return null;
           }
@@ -1855,7 +2389,6 @@
         return cachedLandmarkerPromise;
       }
 
-      // Состояние активного сканера для корректного освобождения камеры
       let activeScannerCleanup = null;
 
       function escapeHtml(value) {
@@ -1878,9 +2411,10 @@
         document.getElementById('headerStepLabel').textContent = t.steps[state.stage] || '';
         const restartBtn = document.getElementById('restartBtn');
         restartBtn.textContent = t.restart;
-        restartBtn.classList.toggle('hidden', state.stage === 'closed');
+        restartBtn.classList.toggle('hidden', state.stage === 'closed' || state.stage === 'loading');
 
         const progressMap = {
+          loading: 0.1,
           consent: 0.25,
           faq: 0.5,
           scanner: 0.75,
@@ -1908,6 +2442,20 @@
       function render() {
         const root = document.getElementById('stageRoot');
         const t = getT();
+
+        if (state.stage === 'loading') {
+          root.innerHTML = `
+            <div class="card center-box">
+              <div class="circle-icon">
+                <svg class="spin" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
+                </svg>
+              </div>
+              <p class="subtitle" style="margin-top:14px;">${escapeHtml(t.checkingStatus)}</p>
+            </div>
+          `;
+          return;
+        }
 
         if (state.stage === 'consent') {
           const allOk = state.checks.every(Boolean);
@@ -2127,7 +2675,8 @@
             ? new Intl.DateTimeFormat(state.locale, {
                 day: 'numeric',
                 month: 'long',
-                year: 'numeric',
+                hour: '2-digit',
+                minute: '2-digit',
               }).format(new Date(state.nextAvailableAt))
             : '';
 
@@ -2183,7 +2732,7 @@
       }
 
       // =====================================================================
-      // 8. ЖИВОЙ 3D-СКАНЕР КАМЕРЫ (ШАГ 3)
+      // 8. ЖИВОЙ 3D-СКАНЕР КАМЕРЫ (ШАГ 3 — БЕЗ ЛАГОВ И С ПОДСКАЗКАМИ)
       // =====================================================================
       async function startScannerUI(root, t) {
         const POSE_ORDER = ['center', 'left', 'right'];
@@ -2244,12 +2793,14 @@
                 <span id="gRight">${escapeHtml(t.gaugeRight)}</span>
               </div>
               <div class="gauge-track">
-                <div id="gaugeZone" class="gauge-zone" style="left:34%;width:32%;"></div>
+                <div id="gaugeZone" class="gauge-zone" style="left:36%;width:28%;"></div>
                 <div id="gaugeThumbTrack" class="gauge-thumb-track">
                   <span id="gaugeThumb" class="gauge-thumb"></span>
                 </div>
               </div>
             </div>
+
+            <div id="scannerTipBox" class="scanner-tip">${escapeHtml(t.scannerTip)}</div>
 
             <div class="btn-row">
               <span style="font-size:12px;color:var(--text-muted);">${escapeHtml(t.autoCaptureNote)}</span>
@@ -2258,9 +2809,28 @@
           </div>
         `;
 
+        // Кэшируем DOM-узлы заранее, чтобы цикл отрисовки не тормозил на мобильных
         const video = document.getElementById('camVideo');
         const canvas = document.getElementById('camCanvas');
         const ctx = canvas.getContext('2d');
+        const connectingOverlay = document.getElementById('connectingOverlay');
+        const coveredOverlay = document.getElementById('coveredOverlay');
+        const poseHintEl = document.getElementById('poseHintEl');
+        const ovalStrokeEl = document.getElementById('ovalStroke');
+        const progressRingEl = document.getElementById('progressRing');
+        const yawBadgeEl = document.getElementById('yawBadge');
+        const poseCountBadgeEl = document.getElementById('poseCountBadge');
+        const gaugeZoneEl = document.getElementById('gaugeZone');
+        const gaugeThumbTrackEl = document.getElementById('gaugeThumbTrack');
+        const gaugeThumbEl = document.getElementById('gaugeThumb');
+        const scannerTipBoxEl = document.getElementById('scannerTipBox');
+        const soundToggleBtn = document.getElementById('soundToggleBtn');
+        const poseStepsRowEl = document.getElementById('poseStepsRow');
+        const poseTitleEl = document.getElementById('poseTitleEl');
+        const gLeftEl = document.getElementById('gLeft');
+        const gCenterEl = document.getElementById('gCenter');
+        const gRightEl = document.getElementById('gRight');
+
         const probe = document.createElement('canvas');
         probe.width = 24;
         probe.height = 18;
@@ -2277,7 +2847,19 @@
         let lastInfTs = 0;
         let lastLumaTs = 0;
         let lastVideoTime = -1;
+        let lastMediaTime = -1;
         let cameraCovered = false;
+
+        // Переменные для анти-лаг оптимизации и мягкой подсказки при падении FPS
+        let emaInferMs = 20;
+        let slowFrameStreak = 0;
+        let shownLowFpsTip = false;
+        let prevHintKey = '';
+        let prevCoveredUi = false;
+        let prevPoseMatchedUi = false;
+        let prevYawUi = null;
+        let prevRingOffset = '';
+
         const capturedFrames = [];
         const telemetry = {
           meshDetected: false,
@@ -2294,32 +2876,33 @@
         };
 
         function updateSoundIcon() {
-          document.getElementById('soundToggleBtn').innerHTML = soundOn
+          soundToggleBtn.innerHTML = soundOn
             ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>'
             : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>';
         }
 
         function updatePoseHeader() {
           const pose = POSE_ORDER[poseIndex];
-          document.getElementById('poseStepsRow').innerHTML = POSE_ORDER.map((p, idx) => {
+          poseStepsRowEl.innerHTML = POSE_ORDER.map((p, idx) => {
             const cls = idx < poseIndex ? 'done' : idx === poseIndex ? 'active' : '';
             return `<span class="pose-step ${cls}">${idx + 1}. ${escapeHtml(t.poses[p].short)}</span>`;
           }).join('');
-          document.getElementById('poseTitleEl').textContent = t.poses[pose].title;
-          document.getElementById('poseCountBadge').textContent = `${poseIndex} / 3`;
-          document.getElementById('gLeft').className = pose === 'left' ? 'active' : '';
-          document.getElementById('gCenter').className = pose === 'center' ? 'active' : '';
-          document.getElementById('gRight').className = pose === 'right' ? 'active' : '';
-          const gz = document.getElementById('gaugeZone');
+          poseTitleEl.textContent = t.poses[pose].title;
+          poseCountBadgeEl.textContent = `${poseIndex} / 3`;
+          gLeftEl.className = pose === 'left' ? 'active' : '';
+          gCenterEl.className = pose === 'center' ? 'active' : '';
+          gRightEl.className = pose === 'right' ? 'active' : '';
+
+          // Зоны шкалы под пороги ±17° (из диапазона -35°..+35°)
           if (pose === 'left') {
-            gz.style.left = '0%';
-            gz.style.width = '37%';
+            gaugeZoneEl.style.left = '0%';
+            gaugeZoneEl.style.width = '26%';
           } else if (pose === 'center') {
-            gz.style.left = '34%';
-            gz.style.width = '32%';
+            gaugeZoneEl.style.left = '36%';
+            gaugeZoneEl.style.width = '28%';
           } else {
-            gz.style.left = '63%';
-            gz.style.width = '37%';
+            gaugeZoneEl.style.left = '74%';
+            gaugeZoneEl.style.width = '26%';
           }
         }
 
@@ -2337,7 +2920,7 @@
         updateSoundIcon();
         updatePoseHeader();
 
-        document.getElementById('soundToggleBtn').addEventListener('click', () => {
+        soundToggleBtn.addEventListener('click', () => {
           soundOn = !soundOn;
           updateSoundIcon();
           if (soundOn) playChime('start');
@@ -2353,7 +2936,12 @@
 
         try {
           stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+            video: {
+              facingMode: 'user',
+              width: { ideal: 480 },
+              height: { ideal: 360 },
+              frameRate: { ideal: 24, max: 30 },
+            },
             audio: false,
           });
           if (stopped) {
@@ -2362,7 +2950,7 @@
           }
           video.srcObject = stream;
           await video.play().catch(() => {});
-          document.getElementById('connectingOverlay').classList.add('hidden');
+          connectingOverlay.classList.add('hidden');
         } catch (err) {
           const name = err?.name || '';
           state.errorMsg =
@@ -2386,8 +2974,8 @@
         playChime('start');
 
         function captureFrame(yawDeg) {
-          const w = Math.min(512, video.videoWidth || 640);
-          const h = Math.round(((video.videoHeight || 480) / (video.videoWidth || 640)) * w);
+          const w = Math.min(512, video.videoWidth || 480);
+          const h = Math.round(((video.videoHeight || 360) / (video.videoWidth || 480)) * w);
           const off = document.createElement('canvas');
           off.width = w;
           off.height = h;
@@ -2434,17 +3022,22 @@
 
         function tick(now) {
           if (stopped) return;
-          const dt = Math.min(80, Math.max(1, now - lastLoopTs));
+          const dt = Math.min(90, Math.max(1, now - lastLoopTs));
           lastLoopTs = now;
 
-          if (video.readyState >= 2 && video.videoWidth > 0 && now - lastInfTs >= 32) {
+          // Пропускаем дублирующие кадры и ограничиваем частоту инференса (до ~22 FPS),
+          // чтобы не нагружать слабые мобильные процессоры в Telegram WebView
+          const hasNewFrame = video.currentTime !== lastMediaTime || now - lastInfTs >= 95;
+          if (video.readyState >= 2 && video.videoWidth > 0 && hasNewFrame && now - lastInfTs >= 44) {
             lastInfTs = now;
+            lastMediaTime = video.currentTime;
+
             if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
               canvas.width = video.videoWidth;
               canvas.height = video.videoHeight;
             }
 
-            if (now - lastLumaTs >= 320 && probeCtx) {
+            if (now - lastLumaTs >= 360 && probeCtx) {
               lastLumaTs = now;
               probeCtx.drawImage(video, 0, 0, 24, 18);
               const px = probeCtx.getImageData(0, 0, 24, 18).data;
@@ -2459,15 +3052,31 @@
               const mean = s / n;
               const std = Math.sqrt(Math.max(0, s2 / n - mean * mean));
               cameraCovered = mean < 16 || std < 5.5;
-              document.getElementById('coveredOverlay').classList.toggle('hidden', !cameraCovered);
+              if (cameraCovered !== prevCoveredUi) {
+                prevCoveredUi = cameraCovered;
+                coveredOverlay.classList.toggle('hidden', !cameraCovered);
+              }
             }
 
             const ts = now > lastVideoTime ? now : lastVideoTime + 1;
             lastVideoTime = ts;
             let res = null;
+            const infStart = performance.now();
             try {
               res = landmarker.detectForVideo(video, ts);
             } catch {}
+            const infDur = performance.now() - infStart;
+            emaInferMs = emaInferMs * 0.8 + infDur * 0.2;
+            if (emaInferMs > 115) {
+              slowFrameStreak += 1;
+              if (slowFrameStreak >= 8 && !shownLowFpsTip) {
+                shownLowFpsTip = true;
+                scannerTipBoxEl.textContent = t.lowFpsTip;
+                scannerTipBoxEl.classList.add('warn');
+              }
+            } else {
+              slowFrameStreak = Math.max(0, slowFrameStreak - 1);
+            }
 
             const lm = res?.faceLandmarks?.[0];
             ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -2478,7 +3087,8 @@
 
             if (!cameraCovered && lm && lm.length >= 468) {
               let minX = 1, maxX = 0, minY = 1, maxY = 0;
-              for (const p of lm) {
+              for (let i = 0; i < lm.length; i += 1) {
+                const p = lm[i];
                 if (p.x < minX) minX = p.x;
                 if (p.x > maxX) maxX = p.x;
                 if (p.y < minY) minY = p.y;
@@ -2491,10 +3101,10 @@
               const leftE = lm[234];
               const rightE = lm[454];
               const faceW = Math.max(0.05, Math.abs(rightE.x - leftE.x));
-              const rawYaw = -((nose.x - (leftE.x + rightE.x) / 2) / faceW) * 145;
+              const rawYaw = -((nose.x - (leftE.x + rightE.x) / 2) / faceW) * YAW_SCALE;
               const pose = POSE_ORDER[poseIndex];
               yawDeg = pose === 'center' ? rawYaw : rawYaw - baselineYaw;
-              smoothedYaw = smoothedYaw * 0.4 + yawDeg * 0.6;
+              smoothedYaw = smoothedYaw * 0.45 + yawDeg * 0.55;
 
               const zDelta = (leftE.z + rightE.z) / 2 - nose.z;
               const relief = Math.max(0, Math.min(100, Math.round(((zDelta / faceW) / 0.3) * 100)));
@@ -2512,32 +3122,54 @@
               }
 
               const cats = res.faceBlendshapes?.[0]?.categories || [];
-              for (const c of cats) {
+              for (let i = 0; i < cats.length; i += 1) {
+                const c = cats[i];
                 if ((c.categoryName === 'eyeBlinkLeft' || c.categoryName === 'eyeBlinkRight') && c.score > 0.42) {
                   telemetry.blinkDetected = true;
                   break;
                 }
               }
 
-              if (boxW < 0.11) hintKey = 'moveCloser';
-              else if (boxW > 0.88) hintKey = 'moveBack';
-              else if (cx < 0.12 || cx > 0.88 || cy < 0.12 || cy > 0.88) hintKey = 'keepInOval';
-              else if (pose === 'center') {
-                poseMatched = Math.abs(rawYaw) <= 13;
+              if (boxW < 0.12) {
+                hintKey = 'moveCloser';
+              } else if (boxW > 0.86) {
+                hintKey = 'moveBack';
+              } else if (cx < 0.13 || cx > 0.87 || cy < 0.13 || cy > 0.87) {
+                hintKey = 'keepInOval';
+              } else if (pose === 'center') {
+                poseMatched = Math.abs(rawYaw) <= CENTER_MAX_YAW_DEG;
                 hintKey = poseMatched ? 'holdStill' : 'lookStraight';
               } else if (pose === 'left') {
-                poseMatched = yawDeg <= -8.5 && yawDeg >= -58;
-                hintKey = poseMatched ? 'leftCaptured' : yawDeg > -8.5 ? 'turnLeft' : 'turnCenter';
+                poseMatched = yawDeg <= -TURN_MIN_YAW_DEG && yawDeg >= -TURN_MAX_YAW_DEG;
+                if (poseMatched) {
+                  hintKey = 'leftCaptured';
+                } else if (yawDeg < -TURN_MAX_YAW_DEG) {
+                  hintKey = 'turnCenter';
+                } else if (yawDeg <= -6) {
+                  hintKey = 'turnMoreLeft';
+                } else {
+                  hintKey = 'turnLeft';
+                }
               } else {
-                poseMatched = yawDeg >= 8.5 && yawDeg <= 58;
-                hintKey = poseMatched ? 'rightCaptured' : yawDeg < 8.5 ? 'turnRight' : 'turnCenter';
+                poseMatched = yawDeg >= TURN_MIN_YAW_DEG && yawDeg <= TURN_MAX_YAW_DEG;
+                if (poseMatched) {
+                  hintKey = 'rightCaptured';
+                } else if (yawDeg > TURN_MAX_YAW_DEG) {
+                  hintKey = 'turnCenter';
+                } else if (yawDeg >= 6) {
+                  hintKey = 'turnMoreRight';
+                } else {
+                  hintKey = 'turnRight';
+                }
               }
 
-              // Голубой (или изумрудный при захвате) контур лица
+              // Облегчённая отрисовка голубого (или зелёного при захвате) контура овала
               ctx.lineWidth = 1.3;
-              ctx.strokeStyle = poseMatched ? 'rgba(16, 185, 129, 0.6)' : 'rgba(56, 189, 248, 0.6)';
+              ctx.strokeStyle = poseMatched ? 'rgba(16, 185, 129, 0.65)' : 'rgba(56, 189, 248, 0.6)';
               ctx.beginPath();
-              for (const conn of mediaPipeModule.FaceLandmarker.FACE_LANDMARKS_FACE_OVAL) {
+              const ovalConns = mediaPipeModule.FaceLandmarker.FACE_LANDMARKS_FACE_OVAL;
+              for (let i = 0; i < ovalConns.length; i += 1) {
+                const conn = ovalConns[i];
                 const a = lm[conn.start];
                 const b = lm[conn.end];
                 if (!a || !b) continue;
@@ -2550,28 +3182,46 @@
             }
 
             holdProgress = poseMatched && !cameraCovered
-              ? Math.min(1, holdProgress + dt / 230)
-              : Math.max(0, holdProgress - dt / 1500);
+              ? Math.min(1, holdProgress + dt / HOLD_DURATION_MS)
+              : Math.max(0, holdProgress - dt / 1200);
 
-            document.getElementById('poseHintEl').textContent = t.hints[hintKey];
-            document.getElementById('poseHintEl').className = cameraCovered ? 'pose-hint danger' : 'pose-hint';
-            document.getElementById('ovalStroke').setAttribute(
-              'stroke',
-              cameraCovered ? '#F59E0B' : poseMatched ? '#10B981' : 'rgba(255,255,255,0.72)'
-            );
-            const ring = document.getElementById('progressRing');
-            ring.setAttribute('stroke', poseMatched ? '#10B981' : '#0EA5E9');
-            ring.setAttribute('stroke-dashoffset', String(ringCirc * (1 - holdProgress)));
+            if (hintKey !== prevHintKey || poseMatched !== prevPoseMatchedUi) {
+              prevHintKey = hintKey;
+              poseHintEl.textContent = t.hints[hintKey];
+              poseHintEl.className = cameraCovered
+                ? 'pose-hint danger'
+                : poseMatched
+                  ? 'pose-hint ready'
+                  : 'pose-hint';
+            }
+
+            if (poseMatched !== prevPoseMatchedUi || cameraCovered !== prevCoveredUi) {
+              prevPoseMatchedUi = poseMatched;
+              ovalStrokeEl.setAttribute(
+                'stroke',
+                cameraCovered ? '#F59E0B' : poseMatched ? '#10B981' : 'rgba(255,255,255,0.72)'
+              );
+              progressRingEl.setAttribute('stroke', poseMatched ? '#10B981' : '#0EA5E9');
+            }
+
+            const nextOffset = (ringCirc * (1 - holdProgress)).toFixed(1);
+            if (nextOffset !== prevRingOffset) {
+              prevRingOffset = nextOffset;
+              progressRingEl.setAttribute('stroke-dashoffset', nextOffset);
+            }
 
             const yawRound = Math.round(smoothedYaw);
-            document.getElementById('yawBadge').textContent = cameraCovered
-              ? t.lensBlocked
-              : `${t.turnLabel}: ${yawRound > 0 ? '+' : ''}${yawRound}°`;
+            if (yawRound !== prevYawUi || cameraCovered) {
+              prevYawUi = yawRound;
+              yawBadgeEl.textContent = cameraCovered
+                ? t.lensBlocked
+                : `${t.turnLabel}: ${yawRound > 0 ? '+' : ''}${yawRound}°`;
+              const clamped = Math.max(-35, Math.min(35, yawRound));
+              gaugeThumbTrackEl.style.transform = `translateX(${((clamped / 35) * 47).toFixed(2)}%)`;
+            }
 
-            const clamped = Math.max(-35, Math.min(35, yawRound));
-            document.getElementById('gaugeThumbTrack').style.transform = `translateX(${(clamped / 35) * 47}%)`;
-            document.getElementById('gaugeZone').classList.toggle('matched', poseMatched);
-            document.getElementById('gaugeThumb').classList.toggle('matched', poseMatched);
+            gaugeZoneEl.classList.toggle('matched', poseMatched);
+            gaugeThumbEl.classList.toggle('matched', poseMatched);
 
             if (poseMatched && !cameraCovered && holdProgress >= 1) {
               captureFrame(yawDeg);
@@ -2590,7 +3240,7 @@
         setStage('analyzing');
         const t = getT();
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 25000);
+        const timer = setTimeout(() => controller.abort(), 55000);
 
         try {
           const response = await fetch(VERIFY_API_ENDPOINT, {
@@ -2598,7 +3248,7 @@
             headers: {
               'Content-Type': 'application/json',
               apikey: SUPABASE_ANON_KEY,
-              Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+              Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
             },
             body: JSON.stringify({
               frames,
@@ -2611,7 +3261,13 @@
           });
 
           const rawText = await response.text();
-          const payload = rawText ? JSON.parse(rawText) : null;
+          let payload = null;
+          try {
+            payload = rawText ? JSON.parse(rawText) : null;
+          } catch {
+            payload = null;
+          }
+
           if (!response.ok || !payload) {
             throw new Error(payload?.error || t.errServer);
           }
@@ -2654,13 +3310,15 @@
       });
 
       document.getElementById('brandBtn').addEventListener('click', () => {
-        if (state.stage !== 'closed') {
+        if (state.stage !== 'closed' && state.stage !== 'loading') {
           state.checks = [false, false, false];
           setStage('consent');
         }
       });
 
       (async function bootstrap() {
+        updateChrome();
+        render();
         const limit = await checkMonthlyLimit(TELEGRAM_USER_ID);
         if (!limit.allowed) {
           state.alreadyVerified = true;
