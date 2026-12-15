@@ -3245,8 +3245,7 @@
           const response = await fetch(VERIFY_API_ENDPOINT, {
             method: 'POST',
             headers: {
-              'Content-Type': 'application/json',
-              apikey: SUPABASE_ANON_KEY,
+              'Content-Type': 'text/plain;charset=UTF-8',
             },
             body: JSON.stringify({
               frames,
